@@ -1,4 +1,3 @@
-
 spider <- function(
     y,
     X,
@@ -98,6 +97,15 @@ spider <- function(
     colnames(X) <- paste0("X", seq_len(p))
   }
 
+  # Record the evaluation function supplied by the user
+  criterion_label <- paste(
+    deparse(substitute(eval_func)),
+    collapse = " "
+  )
+
+  # Execute the search with a temporary random seed
+  withr::with_seed(seed, {
+
   # 2. Initialize data structures
 
   # Initialize candidate model matrices
@@ -189,68 +197,236 @@ spider <- function(
   # Record completion of singleton evaluation
   completed_depth <- 1L
 
-  # 5. Generate and deduplicate candidate models
+  # 5-6. Iteratively grow, evaluate, and retain models
+  if (p_max >= 2L && is.na(stopping_reason)) {
 
-  # 6. Sample, evaluate, and retain candidate models
+    for (d in seq.int(2L, p_max)) {
+
+      # Retrieve retained parents
+      parents <- group[[d - 1L]][
+        selected_group[[d - 1L]],
+        ,
+        drop = FALSE
+      ]
+
+      # Stop if no retained parents remain
+      if (nrow(parents) == 0L) {
+        stopping_reason <- "No retained parent models."
+        break
+      }
+
+      # Generate canonical, unique candidate models
+      candidates <- generate_candidates(
+        parents,
+        id_screening
+      )
+
+      # Stop if no eligible children remain
+      if (nrow(candidates) == 0L) {
+        stopping_reason <- "No eligible child models."
+        break
+      }
+
+      # Apply the candidate cap
+      candidates <- sample_candidates(candidates, m)
+
+      # Store candidate models
+      group[[d]] <- candidates
+
+      # Preallocate criterion values
+      criteria[[d]] <- rep(
+        NA_real_,
+        nrow(candidates)
+      )
+
+      # Fit and score every stored candidate
+      for (i in seq_len(nrow(candidates))) {
+
+        model_result <- score_model(
+          y = y,
+          X = X,
+          subset = candidates[i, ],
+          eval_func = eval_func
+        )
+
+        # Store the aligned criterion value
+        criteria[[d]][i] <- model_result$criterion
+
+        # Record model evaluation failures
+        if (length(model_result$warning) > 0) {
+
+          fit_warnings <- c(
+            fit_warnings,
+            paste0(
+              "Dimension ", d,
+              ", model ", i, ": ",
+              model_result$warning
+            )
+          )
+        }
+      }
+
+      # Record completion of candidate evaluation
+      completed_depth <- d
+
+      # Identify finite criterion values
+      finite_scores <- is.finite(criteria[[d]])
+
+      # Stop if every candidate evaluation failed
+      if (!any(finite_scores)) {
+        stopping_reason <- paste0(
+          "No finite criterion values at dimension ", d, "."
+        )
+        break
+      }
+
+      # Calculate dimension-specific retention threshold
+      thresholds[d] <- stats::quantile(
+        criteria[[d]][finite_scores],
+        probs = q,
+        type = quantile_type,
+        names = FALSE
+      )
+
+      # Retain models satisfying the threshold
+      selected_group[[d]] <- which(
+        finite_scores &
+          criteria[[d]] <= thresholds[d]
+      )
+
+      # Stop if no models are retained
+      if (length(selected_group[[d]]) == 0L) {
+        stopping_reason <- "No models retained."
+        break
+      }
+    }
+  }
 
   # 7. Handle stopping conditions
 
+  # Record successful completion if no early stop occurred
+  if (is.na(stopping_reason)) {
+    stopping_reason <- "Maximum model dimension reached."
+  }
+
   # 8. Return the SPIDER object
 
-  # stop("SPIDER implementation is incomplete.")
-  return(list(
-    group = group,
-    criteria = criteria,
-    selected_group = selected_group,
-    id_screening = id_screening,
-    thresholds = thresholds,
+  # Construct metadata
+  meta <- list(
+    n = n,
+    p = p,
+    p_max = p_max,
+    q = q,
+    m = m,
+    family = family,
+    criterion = criterion_label,
+    quantile_type = quantile_type,
+    seed = seed,
+    rng_kind = RNGkind(),
+    predictor_names = colnames(X),
     completed_depth = completed_depth,
     stopping_reason = stopping_reason,
-    fit_warnings = fit_warnings
-  ))
+    warnings = fit_warnings,
+    r_version = R.version.string,
+    package_version = if (isNamespace(environment(spider))) {
+      as.character(getNamespaceVersion(environment(spider)))
+    } else {
+      NA_character_
+    }
+  )
+
+  # Construct the final S3 object
+  structure(
+    list(
+      group = group,
+      criteria = criteria,
+      selected_group = selected_group,
+      id_screening = id_screening,
+      thresholds = thresholds,
+      meta = meta
+    ),
+    class = "spider"
+  )
+
+  })
 }
 
 
 # Internal function for fitting and scoring a candidate model
 score_model <- function(y, X, subset, eval_func) {
 
-  tryCatch({
+  # Initialize warning storage
+  model_warnings <- character(0)
 
-    # Extract the selected predictors
-    predictors <- X[, subset, drop = FALSE]
+  # Fit and evaluate the candidate model
+  score <- tryCatch({
 
-    # Construct the regression dataset
-    model_data <- data.frame(
-      y = y,
-      predictors
-    )
+    withCallingHandlers({
 
-    # Fit the Gaussian linear regression
-    fit <- stats::lm(y ~ ., data = model_data)
+      # Extract the selected predictors
+      predictors <- X[, subset, drop = FALSE]
 
-    # Evaluate the fitted model
-    score <- eval_func(fit)
+      # Establish valid predictor names
+      predictor_names <- colnames(predictors)
 
-    # Reject invalid criterion values
-    if (!is.numeric(score) ||
-        is.complex(score) ||
-        length(score) != 1 ||
-        !is.finite(score)) {
-      stop("Model criterion must be a finite numeric scalar.")
-    }
+      if (is.null(predictor_names)) {
+        predictor_names <- paste0("X", subset)
+      }
 
-    list(
-      criterion = as.numeric(score),
-      warning = character(0)
-    )
+      # Prevent conflicts with the response variable
+      colnames(predictors) <- make.names(
+        c("y", predictor_names),
+        unique = TRUE
+      )[-1L]
+
+      # Construct the regression dataset
+      model_data <- data.frame(
+        y = y,
+        predictors
+      )
+
+      # Fit the Gaussian linear regression
+      fit <- stats::lm(y ~ ., data = model_data)
+
+      # Evaluate the fitted model
+      criterion <- eval_func(fit)
+
+      # Reject invalid criterion values
+      if (!is.numeric(criterion) ||
+          is.complex(criterion) ||
+          length(criterion) != 1 ||
+          !is.finite(criterion)) {
+        stop("Model criterion must be a finite numeric scalar.")
+      }
+
+      as.numeric(criterion)
+
+    }, warning = function(w) {
+
+      # Record and suppress ordinary warnings
+      model_warnings <<- c(
+        model_warnings,
+        conditionMessage(w)
+      )
+
+      invokeRestart("muffleWarning")
+    })
 
   }, error = function(e) {
 
-    list(
-      criterion = Inf,
-      warning = conditionMessage(e)
+    # Record failed model evaluations
+    model_warnings <<- c(
+      model_warnings,
+      conditionMessage(e)
     )
+
+    Inf
   })
+
+  return(list(
+    criterion = score,
+    warning = model_warnings
+  ))
 }
 
 # Internal function for generating unique candidate models
