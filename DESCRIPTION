@@ -1,0 +1,25 @@
+Package: spider
+Title: SPIDER Model Search Algorithm
+Version: 0.0.1
+Authors@R:
+    c(
+        person("Christopher", "Boll",
+               email = "cmb0367@auburn.edu",
+               role = c("aut", "cre")),
+        person("Patricia", "Quino Gutierrez",
+               role = "aut"),
+        person("Mohtasim", "Hadi Rafi",
+               role = "aut")
+    )
+Description: Implements the SPIDER model search algorithm for identifying
+    alternative sparse regression models.
+License: MIT + file LICENSE
+Config/roxygen2/version: 8.1.1
+Encoding: UTF-8
+Roxygen: list(markdown = TRUE)
+Suggests: 
+    knitr,
+    rmarkdown,
+    testthat (>= 3.0.0)
+Config/testthat/edition: 3
+VignetteBuilder: knitr
