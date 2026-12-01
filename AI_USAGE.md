@@ -13,15 +13,19 @@
 - Initialize the R package structure, metadata, and licensing.
 - Troubleshoot package development tools and dependencies.
 - Develop the baseline SPIDER algorithm, including input validation, data structure initialization, model evaluation, predictor screening, candidate generation, and iterative model selection.
+- Construct the required S3 return object and associated metadata.
 - Develop and execute preliminary tests to verify algorithm correctness, reproducibility, and edge-case behavior.
+- Develop package documentation and establish an outline for DESIGN.md.
 
 ### AI Contributions
 
-ChatGPT assisted with generating R code, explaining programming operations, identifying potential implementation issues, proposing test cases, and troubleshooting errors. Suggested implementations were developed incrementally and evaluated through manual calculations, independent comparisons, and targeted tests before being accepted or modified.
+ChatGPT assisted with generating R code, explaining programming operations, identifying potential implementation issues, proposing test cases, troubleshooting errors, and drafting package documentation.
 
-## Validation and Correction of AI Suggestions
+Suggested implementations were developed incrementally and evaluated through manual calculations, independent comparisons, and targeted tests before being accepted or modified.
 
-### Example 1 — Package Initialization
+### Validation and Correction of AI Suggestions
+
+#### Example 1 — Package Initialization
 
 **AI Suggestion:** Initialize the R package within the existing GitHub repository using `usethis::create_package(path = ".")`.
 
@@ -31,7 +35,7 @@ ChatGPT assisted with generating R code, explaining programming operations, iden
 
 **Verification:** The revised command successfully initialized the package. The resulting file structure and DESCRIPTION metadata were inspected using `list.files()` and `read.dcf()` to confirm that the package was created in the correct directory.
 
-### Example 2 — Random Number Generator State Preservation
+#### Example 2 — Random Number Generator State Preservation
 
 **AI Suggestion:** Use `withr::local_seed(seed)` to ensure reproducible candidate sampling without permanently altering the user's global random number generator (RNG) state.
 
@@ -58,6 +62,36 @@ The underlying reason for the original behavior of `withr::local_seed()` was not
 - Normal generator: Inversion
 - Sampling method: Rejection
 
-## Conversation Records
+#### Example 3 — Package Namespace Conflict
 
-- Session 1 — December 1, 2026: [ChatGPT conversation link or export to be added]
+**AI Suggestion:** Transition from manually sourcing R/spider.R to loading the development package using `devtools::load_all()`.
+
+**Identified Problem:** A previously sourced copy of `spider()` remained in the global environment and masked the exported package function. Consequently, the initial package execution test returned a missing package version in the metadata.
+
+**Correction:** Remove the globally sourced function using `rm(list = c("spider"))`, reload the development package, and explicitly execute the exported function using `spider::spider()`.
+
+**Verification:** The function environment was confirmed to be the spider package namespace. The returned metadata correctly reported package version 0.0.1, and the criterion values remained identical to those obtained during preliminary algorithm testing.
+
+### Documentation Assistance
+
+#### README.md
+
+ChatGPT assisted with drafting the package overview, GitHub installation instructions, and reproducible end-to-end example. The initial draft was simplified to more closely reflect the instructor's explicit documentation requirements.
+
+The baseline example has been verified during development. Installation directly from GitHub remains to be formally tested.
+
+#### DESIGN.md
+
+ChatGPT initially generated a detailed explanation of the baseline implementation. Following a review of the instructor's requirement that DESIGN.md be written in the group's own words, the generated explanation was replaced with an outline containing guiding questions.
+
+The outline addresses the algorithm, data structures, invariants, and stopping behavior. The final explanations will be independently written by the group.
+
+#### Function Documentation
+
+ChatGPT assisted with generating roxygen2 documentation for the baseline `spider()` function, including argument descriptions, implementation details, return components, and a reproducible example.
+
+Documentation generation, function export, help-page accessibility, and development package loading were successfully verified.
+
+### Conversation Record
+
+- ChatGPT conversation link or export: [To be added]

@@ -1,3 +1,67 @@
+
+#' SPIDER Model Search Algorithm
+#'
+#' Performs a dimension-by-dimension search for alternative sparse
+#' Gaussian regression models using predictor screening, candidate
+#' generation, and quantile-based model retention.
+#'
+#' @param y Numeric response vector.
+#' @param X Numeric predictor matrix with observations in rows and
+#'   predictors in columns.
+#' @param p_max Maximum model dimension to evaluate.
+#' @param q Retention quantile in the interval (0, 1].
+#' @param m Maximum number of distinct candidates evaluated per
+#'   dimension after singleton screening. NULL specifies no cap.
+#' @param family Regression family. Currently only "gaussian"
+#'   is supported.
+#' @param eval_func Function applied to a fitted regression model
+#'   to produce a numeric scalar criterion. Smaller values are better.
+#'   Defaults to AIC.
+#' @param seed Nonnegative integer seed for reproducible sampling.
+#' @param quantile_type Integer specifying the quantile calculation
+#'   method, from 1 to 9. Defaults to type 1.
+#'
+#' @details
+#' All singleton models are evaluated before establishing the
+#' predictor screening pool. Retained models are subsequently
+#' expanded using eligible screened predictors.
+#'
+#' Candidate subsets are sorted and deduplicated before applying
+#' the candidate cap. Models are retained when their finite
+#' criterion values are at or below the dimension-specific
+#' quantile threshold. All ties at the threshold are retained.
+#'
+#' Missing and nonfinite input observations are not permitted.
+#' Failed model evaluations receive an infinite criterion value
+#' and are excluded from retention without removing their
+#' corresponding candidate rows.
+#'
+#' Model fitting and evaluation warnings are recorded in the
+#' returned metadata. Random sampling is conducted within a
+#' temporary seed scope to preserve the user's external RNG state.
+#'
+#' @return An object of class "spider" containing:
+#' \itemize{
+#'   \item group: Candidate model matrices by dimension.
+#'   \item criteria: Aligned criterion values by dimension.
+#'   \item selected_group: Retained model row indices.
+#'   \item id_screening: Screened predictor positions.
+#'   \item thresholds: Dimension-specific retention thresholds.
+#'   \item meta: Search settings, predictor names, completed depth,
+#'     stopping reason, warnings, and reproducibility information.
+#' }
+#'
+#' @examples
+#' set.seed(123)
+#' X <- matrix(rnorm(100), nrow = 20, ncol = 5)
+#' y <- rnorm(20)
+#'
+#' result <- spider(y, X, p_max = 3, q = 0.5, m = 10)
+#' result$group
+#' result$criteria
+#'
+#' @export
+
 spider <- function(
     y,
     X,
