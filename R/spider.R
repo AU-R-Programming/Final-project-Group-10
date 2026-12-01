@@ -252,3 +252,70 @@ score_model <- function(y, X, subset, eval_func) {
     )
   })
 }
+
+# Internal function for generating unique candidate models
+generate_candidates <- function(parents, id_screening) {
+
+  # Determine the dimension of the child models
+  d <- ncol(parents) + 1L
+
+  # Initialize an empty list of child models
+  children <- list()
+
+  # Iterate through retained parent models
+  for (i in seq_len(nrow(parents))) {
+
+    parent <- parents[i, , drop = FALSE]
+
+    # Identify screened predictors not already in the parent
+    addable <- setdiff(id_screening, parent)
+
+    # Generate one child for each eligible predictor
+    for (j in addable) {
+
+      # Construct a canonical predictor subset
+      child <- sort(c(parent, j))
+
+      # Store the child model
+      children[[length(children) + 1L]] <- child
+    }
+  }
+
+  # Return an empty matrix if no children were generated
+  if (length(children) == 0L) {
+    return(matrix(integer(0), nrow = 0, ncol = d))
+  }
+
+  # Combine child models into a matrix
+  candidates <- do.call(rbind, children)
+
+  # Remove duplicate predictor subsets
+  candidates <- unique(candidates)
+
+  return(candidates)
+}
+
+# Internal function for applying the candidate cap
+sample_candidates <- function(candidates, m) {
+
+  # Determine the number of available candidates
+  n_candidates <- nrow(candidates)
+
+  # Sample only when the candidate cap is exceeded
+  if (n_candidates > m) {
+
+    sampled_rows <- sample.int(
+      n = n_candidates,
+      size = m,
+      replace = FALSE
+    )
+
+    candidates <- candidates[
+      sampled_rows,
+      ,
+      drop = FALSE
+    ]
+  }
+
+  return(candidates)
+}
