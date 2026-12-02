@@ -153,8 +153,10 @@ summary.spider <- function(object, ...) {
 #'
 #' @param x An object of class "spider".
 #' @param y Currently unused.
-#' @param ... Additional graphical arguments passed to the
-#'   corresponding plotting function.
+#' @param ... Named graphical arguments passed to the corresponding
+#'   plotting function. Supplied arguments override default settings.
+#'   When no finite criterion values exist, only the plot title
+#'   can be customized.
 #' @param type Plot type: "criterion" for criterion distributions
 #'   or "counts" for evaluated and retained model counts.
 #'
@@ -175,6 +177,31 @@ plot.spider <- function(
   # Establish model dimensions
   dimensions <- seq_along(x$group)
 
+  # Collect user-supplied graphical arguments
+  user_args <- list(...)
+
+  # Require unique, named graphical arguments
+  if (length(user_args) > 0L) {
+
+    if (is.null(names(user_args)) ||
+        anyNA(names(user_args)) ||
+        any(!nzchar(names(user_args))) ||
+        anyDuplicated(names(user_args))) {
+
+      stop("Graphical arguments must have unique names.")
+    }
+  }
+
+  # Internal helper for overriding default plot arguments
+  merge_args <- function(defaults) {
+
+    if (length(user_args) > 0L) {
+      defaults[names(user_args)] <- user_args
+    }
+
+    defaults
+  }
+
   # 1. Criterion distributions
   if (type == "criterion") {
 
@@ -186,13 +213,22 @@ plot.spider <- function(
       }
     )
 
+    # Establish default graphical arguments
+    plot_args <- merge_args(list(
+      names = dimensions,
+      main = "Criterion Distribution by Dimension",
+      xlab = "Model Dimension",
+      ylab = "Criterion Value",
+      col = "lightblue"
+    ))
+
     # Handle searches without finite criterion values
     if (sum(lengths(finite_scores)) == 0L) {
 
       graphics::plot.new()
 
       graphics::title(
-        main = "Criterion Distribution by Dimension"
+        main = plot_args$main
       )
 
       graphics::text(
@@ -202,15 +238,10 @@ plot.spider <- function(
 
     } else {
 
-      # Construct criterion boxplots
-      graphics::boxplot(
-        finite_scores,
-        names = dimensions,
-        main = "Criterion Distribution by Dimension",
-        xlab = "Model Dimension",
-        ylab = "Criterion Value",
-        col = "lightblue",
-        ...
+      # Construct the criterion plot
+      do.call(
+        graphics::boxplot,
+        c(list(finite_scores), plot_args)
       )
     }
 
@@ -230,9 +261,8 @@ plot.spider <- function(
 
   colnames(model_counts) <- dimensions
 
-  # Construct grouped bar plot
-  graphics::barplot(
-    model_counts,
+  # Establish default graphical arguments
+  plot_args <- merge_args(list(
     beside = TRUE,
     names.arg = dimensions,
     main = "Model Counts by Dimension",
@@ -244,8 +274,13 @@ plot.spider <- function(
     args.legend = list(
       x = "topright",
       bty = "n"
-    ),
-    ...
+    )
+  ))
+
+  # Construct the model counts plot
+  do.call(
+    graphics::barplot,
+    c(list(model_counts), plot_args)
   )
 
   invisible(model_counts)

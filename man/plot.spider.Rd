@@ -11,8 +11,10 @@
 
 \item{y}{Currently unused.}
 
-\item{...}{Additional graphical arguments passed to the
-corresponding plotting function.}
+\item{...}{Named graphical arguments passed to the corresponding
+plotting function. Supplied arguments override default settings.
+When no finite criterion values exist, only the plot title
+can be customized.}
 
 \item{type}{Plot type: "criterion" for criterion distributions
 or "counts" for evaluated and retained model counts.}
