@@ -143,6 +143,16 @@ Four automated testing scripts were developed and executed using `testthat`:
 
 The combined test suite completed with zero failures, warnings, or skipped tests.
 
+### Formal Package Validation
+
+ChatGPT assisted with establishing the package validation workflow and interpreting the results of `devtools::check()`.
+
+The package was successfully built and checked under R version 4.5.2 on Windows 11 x64. The formal check returned zero errors, zero warnings, and zero notes.
+
+The package was subsequently installed locally and loaded in a restarted R session. Its package version, title, and exported functions were independently verified.
+
+All validation commands were executed locally by the group, and the reported results were obtained from the actual R console output.
+
 ### Documentation Assistance
 
 ChatGPT assisted with generating roxygen2 documentation for the four required methods and helpers. Documentation generation, S3 method registration, function exports, and preliminary execution were verified in the development package.

@@ -17,3 +17,139 @@ knitr::opts_chunk$set(
 ```{r setup}
 library(spider)
 ```
+
+## Implementation Bug and Correction
+
+### Graphical Argument Conflicts
+
+#### Failing Example
+
+The initial implementation of `plot.spider()` supplied default graphical arguments directly to the underlying base R plotting functions while also forwarding user-supplied arguments through `...`.
+
+The following commands exposed a limitation in the original implementation:
+
+```r
+plot(result_print, type = "criterion",
+     main = "Custom SPIDER Title")
+
+plot(result_print, type = "counts",
+     col = c("red", "gray"))
+```
+
+#### Incorrect Behavior
+
+The custom criterion plot generated the following warning:
+
+```text
+Duplicated argument main = "Custom SPIDER Title" is disregarded
+```
+
+The custom model counts plot generated the following error:
+
+```text
+formal argument "col" matched by multiple actual arguments
+```
+
+Consequently, users could not reliably override predefined graphical settings.
+
+#### Underlying Cause
+
+The original plotting method explicitly supplied graphical arguments such as `main` and `col`. When users supplied arguments with the same names through `...`, the underlying plotting function received multiple values for those arguments.
+
+Depending on the plotting function, this resulted in either an ignored customization or an execution error.
+
+#### Correction
+
+The plotting method was revised to store its default graphical arguments in a named list. User-supplied arguments were collected and used to replace corresponding defaults before executing the underlying plotting function with `do.call()`.
+
+This ensures that each graphical argument is supplied only once when a user overrides an existing default.
+
+#### Exposing Test and Corrected Behavior
+
+The following reproducible example demonstrates the corrected implementation:
+
+```{r graphical-bug-correction, fig.width=7, fig.height=4}
+library(spider)
+
+set.seed(123)
+
+X_bug <- matrix(rnorm(100), nrow = 20, ncol = 5)
+y_bug <- rnorm(20)
+
+result_bug <- spider(
+    y_bug, X_bug,
+    p_max = 3,
+    q = 0.5,
+    m = 10
+)
+
+custom_criteria <- plot(
+    result_bug,
+    type = "criterion",
+    main = "Custom SPIDER Title",
+    col = "darkgreen"
+)
+
+custom_counts <- plot(
+    result_bug,
+    type = "counts",
+    main = "Custom Model Counts",
+    col = c("red", "gray")
+)
+
+# Verify preservation of underlying criterion values
+identical(custom_criteria, result_bug$criteria)
+
+# Verify preservation of model counts
+expected_counts <- rbind(
+    c(5L, 3L, 1L),
+    c(3L, 2L, 1L)
+)
+
+identical(unname(custom_counts), expected_counts)
+```
+
+Following the correction, both plots were successfully generated with customized graphical settings, and both numerical comparisons returned TRUE.
+
+Permanent automated regression tests were added to `tests/testthat/test-methods.R` to prevent recurrence of the graphical argument conflict. The complete testing suite subsequently passed all 281 expectations with zero failures, warnings, or skipped tests.
+
+## Package Validation
+
+The package was evaluated using automated tests and a formal package check through `devtools`.
+
+### Automated Testing
+
+```r
+devtools::test()
+```
+
+| Testing Category | Passing Expectations |
+|---|---:|
+| Structural and selection invariants | 107 |
+| Reproducibility | 27 |
+| Edge cases | 91 |
+| Methods and helpers | 56 |
+| **Total** | **281** |
+
+All 281 expectations passed with zero failures, warnings, or skipped tests.
+
+### Formal Package Check
+
+```r
+devtools::check()
+```
+
+The package check conducted on December 2, 2026, produced the following results:
+
+| Category | Result |
+|---|---:|
+| Errors | 0 |
+| Warnings | 0 |
+| Notes | 0 |
+
+Package installation, dependency declarations, S3 method consistency, documentation, examples, automated tests, and vignette construction were successfully verified.
+
+The package was subsequently installed locally using `devtools::install()` and successfully loaded in a fresh R session. The installed package reported version 0.0.1 and the expected exported functions.
+
+These results represent validation of the baseline package and its associated methods before the remaining empirical analyses and variant development.
+
