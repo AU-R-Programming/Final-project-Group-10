@@ -24,4 +24,5 @@ Suggests:
 Config/testthat/edition: 3
 VignetteBuilder: knitr
 Imports: 
+    graphics,
     withr
