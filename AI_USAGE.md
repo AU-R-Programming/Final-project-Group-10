@@ -1,162 +1,105 @@
 # AI Usage
 
-## AI Systems Used
+## 1. AI Systems Used
 
 - ChatGPT (OpenAI)
 
-## Session 1 — December 1, 2026
+## 2. Scope of AI Assistance
 
-### Purpose
+ChatGPT assisted with the following aspects of package development:
 
-- Review the final project instructions and SPIDER Algorithm Specification.
-- Establish the local GitHub repository and RStudio development environment.
-- Initialize the R package structure, metadata, and licensing.
-- Troubleshoot package development tools and dependencies.
-- Develop the baseline SPIDER algorithm, including input validation, data structure initialization, model evaluation, predictor screening, candidate generation, and iterative model selection.
-- Construct the required S3 return object and associated metadata.
-- Develop and execute preliminary tests to verify algorithm correctness, reproducibility, and edge-case behavior.
-- Develop package documentation and establish an outline for DESIGN.md.
+- Interpretation of the project instructions and SPIDER Algorithm Specification.
+- R package initialization, dependency management, and troubleshooting.
+- Implementation of the baseline SPIDER algorithm and required S3 return object.
+- Implementation of `print.spider()`, `summary.spider()`, `plot.spider()`, and `extract_models()`.
+- Development of manual and automated tests for algorithm correctness, invariants, reproducibility, and edge cases.
+- Identification and correction of implementation issues.
+- Development of README.md, roxygen2 documentation, and vignette sections describing implementation bugs and package validation.
+- Establishment of an outline for DESIGN.md.
 
-### AI Contributions
+AI-generated code was implemented incrementally and evaluated through manual calculations, independent comparisons, and automated testing.
 
-ChatGPT assisted with generating R code, explaining programming operations, identifying potential implementation issues, proposing test cases, troubleshooting errors, and drafting package documentation.
+An initial AI-generated explanation for DESIGN.md was rejected in favor of an outline containing guiding questions. The final explanations will be written independently by the group in accordance with the instructor's requirements.
 
-Suggested implementations were developed incrementally and evaluated through manual calculations, independent comparisons, and targeted tests before being accepted or modified.
+## 3. Validation and Correction of AI Suggestions
 
-### Validation and Correction of AI Suggestions
+### Example 1 — Package Initialization
 
-#### Example 1 — Package Initialization
+**AI Suggestion:** Initialize the R package using `usethis::create_package(path = ".")`.
 
-**AI Suggestion:** Initialize the R package within the existing GitHub repository using `usethis::create_package(path = ".")`.
+**Identified Problem:** The command produced an unexpected nested-project warning within the existing RStudio project.
 
-**Identified Problem:** The command produced an unexpected warning indicating that the new project would be nested within an existing RStudio project.
+**Correction:** Cancel the initialization and replace `path = "."` with `path = getwd()` to explicitly identify the repository directory.
 
-**Correction:** The original initialization was cancelled, and the command was revised to use `path = getwd()` to explicitly identify the existing repository directory.
+**Verification:** Inspect the resulting package structure and DESCRIPTION metadata to confirm successful initialization in the correct directory.
 
-**Verification:** The revised command successfully initialized the package. The resulting file structure and DESCRIPTION metadata were inspected using `list.files()` and `read.dcf()` to confirm that the package was created in the correct directory.
+### Example 2 — Random Number Generator State Preservation
 
-#### Example 2 — Random Number Generator State Preservation
+**AI Suggestion:** Use `withr::local_seed(seed)` to establish reproducible candidate sampling while preserving the global random number generator (RNG) state.
 
-**AI Suggestion:** Use `withr::local_seed(seed)` to ensure reproducible candidate sampling without permanently altering the user's global random number generator (RNG) state.
+**Identified Problem:** The global RNG state changed following SPIDER execution. Independent testing reproduced the failure outside the SPIDER implementation, and subsequent random number sequences differed from the control condition.
 
-**Identified Problem:** Testing the iterative SPIDER search revealed that the global RNG state changed following function execution. An independent minimal example reproduced the failure outside the SPIDER implementation. A comparison of subsequent random number sequences also confirmed that RNG preservation was unsuccessful.
+**Correction:** Replace `withr::local_seed()` with `withr::with_seed()` and enclose the complete model search within the temporary seed scope.
 
-**Correction:** Replace `withr::local_seed()` with `withr::with_seed()` and enclose the complete SPIDER search within the temporary seed scope.
+**Verification:** The corrected implementation preserved `.Random.seed` and subsequent random number sequences. Previously validated candidate matrices, criterion values, and retained model indices remained unchanged. Permanent regression tests were added to verify RNG preservation.
 
-**Verification:** The revised implementation passed all six verification checks:
+The underlying cause of the original behavior in the testing environment was not established.
 
-- Independent testing confirmed that `withr::with_seed()` preserved the global RNG state.
-- The complete SPIDER function preserved `.Random.seed`.
-- Subsequent random number sequences were identical to those generated without executing SPIDER.
-- Previously validated candidate model matrices remained unchanged.
-- Previously validated criterion values remained unchanged.
-- Previously validated retained model indices remained unchanged.
+### Example 3 — Package Namespace Conflict
 
-The underlying reason for the original behavior of `withr::local_seed()` was not established. However, the alternative implementation resolved the observed failure without altering previously verified algorithm results.
+**AI Suggestion:** Transition from manually sourcing R files to loading the development package using `devtools::load_all()`.
 
-**Testing Environment:**
+**Identified Problem:** A previously sourced copy of `spider()` masked the package function, causing the returned package version metadata to be missing.
+
+**Correction:** Remove the globally sourced function using `rm(list = c("spider"))`, reload the development package, and explicitly call `spider::spider()`.
+
+**Verification:** Confirm that the function belongs to the package namespace, the returned metadata reports version 0.0.1, and previously validated criterion values remain unchanged.
+
+### Example 4 — Graphical Argument Conflicts
+
+**AI Suggestion:** Implement `plot.spider()` using predefined graphical arguments while forwarding additional user-supplied arguments through `...`.
+
+**Identified Problem:** Supplying custom graphical arguments produced duplicate arguments in the underlying plotting functions. Custom titles generated a warning, while custom colors generated an execution error.
+
+**Correction:** Store default graphical arguments in a named list, replace matching defaults with user-supplied arguments, and execute the plotting function using `do.call()`.
+
+**Verification:** Customized plots executed successfully without altering the underlying criterion vectors or model count matrices. Default and edge-case plots remained functional, and automated regression tests were added to verify graphical customization.
+
+## 4. Independent Verification
+
+All testing and package validation commands were executed locally by the group.
+
+### Automated Testing
+
+| Testing Category | Passing Expectations |
+|---|---:|
+| Structural and selection invariants | 107 |
+| Reproducibility | 27 |
+| Edge cases | 91 |
+| Methods and helpers | 56 |
+| **Total** | **281** |
+
+The complete baseline test suite passed with zero failures, warnings, or skipped tests.
+
+### Package Validation
+
+The baseline package successfully passed `devtools::check()` with:
+
+- 0 errors
+- 0 warnings
+- 0 notes
+
+Local installation and package loading were subsequently verified in a fresh R session.
+
+### Testing Environment
 
 - R version: 4.5.2
+- Operating system: Windows 11 x64
 - withr version: 3.0.2
-- RNG generator: Mersenne-Twister
-- Normal generator: Inversion
-- Sampling method: Rejection
+- RNG settings: Mersenne-Twister, Inversion, Rejection
 
-#### Example 3 — Package Namespace Conflict
+These results reflect validation of the baseline package and associated methods as of December 2, 2026, before the remaining empirical studies and variant development.
 
-**AI Suggestion:** Transition from manually sourcing R/spider.R to loading the development package using `devtools::load_all()`.
-
-**Identified Problem:** A previously sourced copy of `spider()` remained in the global environment and masked the exported package function. Consequently, the initial package execution test returned a missing package version in the metadata.
-
-**Correction:** Remove the globally sourced function using `rm(list = c("spider"))`, reload the development package, and explicitly execute the exported function using `spider::spider()`.
-
-**Verification:** The function environment was confirmed to be the spider package namespace. The returned metadata correctly reported package version 0.0.1, and the criterion values remained identical to those obtained during preliminary algorithm testing.
-
-### Documentation Assistance
-
-#### README.md
-
-ChatGPT assisted with drafting the package overview, GitHub installation instructions, and reproducible end-to-end example. The initial draft was simplified to more closely reflect the instructor's explicit documentation requirements.
-
-The baseline example has been verified during development. Installation directly from GitHub remains to be formally tested.
-
-#### DESIGN.md
-
-ChatGPT initially generated a detailed explanation of the baseline implementation. Following a review of the instructor's requirement that DESIGN.md be written in the group's own words, the generated explanation was replaced with an outline containing guiding questions.
-
-The outline addresses the algorithm, data structures, invariants, and stopping behavior. The final explanations will be independently written by the group.
-
-#### Function Documentation
-
-ChatGPT assisted with generating roxygen2 documentation for the baseline `spider()` function, including argument descriptions, implementation details, return components, and a reproducible example.
-
-Documentation generation, function export, help-page accessibility, and development package loading were successfully verified.
-
-### Conversation Record
-
-- ChatGPT conversation link or export: [To be added]
-
-## Session 2 — December 2, 2026
-
-### Purpose
-
-- Implement the required S3 methods and model extraction helper.
-- Generate documentation and register the S3 methods.
-- Manually verify standard searches, early termination, failed evaluations, and single-dimension searches.
-- Develop automated tests covering all instructor-required invariants and edge cases.
-- Establish automated reproducibility and regression tests.
-- Improve graphical customization and test the user-facing methods.
-
-### AI Contributions
-
-ChatGPT assisted with developing `print.spider()`, `summary.spider()`, `plot.spider()`, and `extract_models()`, including their associated roxygen2 documentation.
-
-ChatGPT also assisted with designing automated tests, identifying potential implementation limitations, explaining programming operations, and proposing corrections. The suggested implementations were evaluated through manual execution and automated testing before acceptance.
-
-### Validation and Correction of AI Suggestions
-
-#### Example 4 — Graphical Argument Conflicts
-
-**AI Suggestion:** Implement `plot.spider()` using base R plotting functions with predefined graphical arguments and additional user-supplied arguments passed through `...`.
-
-**Identified Problem:** The original implementation passed predefined arguments directly to the underlying plotting functions. When users supplied arguments with the same names, duplicate arguments were generated.
-
-Testing a custom title in the criterion plot produced a warning indicating that the duplicated `main` argument was disregarded. Testing custom colors in the model counts plot produced an error indicating that the formal argument `col` was matched by multiple actual arguments.
-
-**Correction:** Replace directly supplied graphical defaults with a named list of default arguments. Collect user-supplied arguments through `list(...)`, validate their names, and replace corresponding defaults before calling the underlying plotting function with `do.call()`.
-
-**Verification:** Both previously problematic customization examples executed successfully following the correction. The returned criterion vectors and model count matrices remained identical to their original values. Default plots, early-stopping plots, failed-evaluation plots, and single-dimension plots also continued to execute successfully.
-
-Automated regression tests were added to verify graphical customization and preservation of plotted data.
-
-### Automated Testing Results
-
-Four automated testing scripts were developed and executed using `testthat`:
-
-| Testing Script | Passing Expectations |
-|---|---:|
-| test-spider-invariants.R | 107 |
-| test-spider-reproducibility.R | 27 |
-| test-spider-edge-cases.R | 91 |
-| test-methods.R | 56 |
-| Total | 281 |
-
-The combined test suite completed with zero failures, warnings, or skipped tests.
-
-### Formal Package Validation
-
-ChatGPT assisted with establishing the package validation workflow and interpreting the results of `devtools::check()`.
-
-The package was successfully built and checked under R version 4.5.2 on Windows 11 x64. The formal check returned zero errors, zero warnings, and zero notes.
-
-The package was subsequently installed locally and loaded in a restarted R session. Its package version, title, and exported functions were independently verified.
-
-All validation commands were executed locally by the group, and the reported results were obtained from the actual R console output.
-
-### Documentation Assistance
-
-ChatGPT assisted with generating roxygen2 documentation for the four required methods and helpers. Documentation generation, S3 method registration, function exports, and preliminary execution were verified in the development package.
-
-### Conversation Record
+## 5. Conversation Records
 
 - ChatGPT conversation link or export: [To be added]
