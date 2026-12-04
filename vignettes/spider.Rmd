@@ -18,6 +18,401 @@ knitr::opts_chunk$set(
 library(spider)
 ```
 
+## Simulation Study
+
+This section studies SPIDER on data where the right answer is known and is
+deliberately not unique. Three kinds of model set are kept separate
+throughout:
+
+* **Evaluated** models are every model SPIDER fitted.
+* **Retained** models are evaluated models at or below their dimension's
+  quantile threshold; only these are grown further.
+* The **Rashomon set** is every evaluated model, retained or not, whose AIC is
+  within a stated tolerance of the best AIC found.
+
+### Data-generating mechanism
+
+`simulate_spider_data()` draws three independent standard normal latent
+signals, `Z1`, `Z2` and `Z3`. Each signal drives a block of three predictors:
+
+```
+X = sqrt(0.9) * Z + sqrt(0.1) * e,    with independent e ~ N(0, 1)
+```
+
+Every predictor has unit variance, two members of the same block have
+correlation 0.9, and predictors in different blocks are independent. Six
+further predictors, `N1` to `N6`, are pure noise. The response depends only
+on the latent signals:
+
+```
+y = Z1 + Z2 + Z3 + epsilon,    with epsilon ~ N(0, 1)
+```
+
+The defaults give n = 200 observations and 15 predictors. The three
+interchangeable blocks are:
+
+| Block | Members | Driven by |
+|---|---|---|
+| B1 | `B1_1`, `B1_2`, `B1_3` | `Z1` |
+| B2 | `B2_1`, `B2_2`, `B2_3` | `Z2` |
+| B3 | `B3_1`, `B3_2`, `B3_3` | `Z3` |
+
+No individual predictor belongs to the true model. Each block member is an
+equally good noisy copy of its signal, so in the population all 3^3 = 27
+models that take one member from each block fit equally well. A search should
+therefore find several near-equivalent models that differ only in which
+members represent the blocks. For the same reason, recovery is scored by
+block rather than by exact subset: a model recovers a block when it contains
+*any* member of that block.
+
+```{r sim-correlation, fig.width = 6.5, fig.height = 5.2, fig.alt = "Heat map of the 15 by 15 predictor correlation matrix for one simulated data set. Three 3 by 3 red squares on the diagonal show correlations near 0.9 within blocks B1, B2 and B3; all other cells, including the six noise predictors, are near zero and gray."}
+example_sim <- simulate_spider_data(seed = 101)
+correlations <- cor(example_sim$X)
+p <- ncol(correlations)
+
+# Diverging scale: blue negative, gray zero, red positive
+diverging <- colorRampPalette(
+  c("#0e3d7e", "#519ced", "#efefef", "#f07a7b", "#a8282a")
+)(41)
+
+layout(matrix(1:2, nrow = 1), widths = c(5, 1))
+
+par(mar = c(5, 5, 3, 1), col.axis = "#666666", fg = "#c2c2c2")
+image(
+  1:p, 1:p, correlations[, p:1],
+  zlim = c(-1, 1), col = diverging, axes = FALSE, xlab = "", ylab = "",
+  main = "Predictor correlations, one simulated data set (seed 101)",
+  font.main = 1, cex.main = 0.95
+)
+abline(v = c(3.5, 6.5, 9.5), h = p + 1 - c(3.5, 6.5, 9.5),
+       col = "white", lwd = 2)
+axis(1, at = 1:p, labels = colnames(correlations),
+     las = 2, cex.axis = 0.75, tick = FALSE)
+axis(2, at = 1:p, labels = rev(colnames(correlations)),
+     las = 1, cex.axis = 0.75, tick = FALSE)
+
+# Color key
+par(mar = c(5, 1, 3, 3.5))
+key <- seq(-1, 1, length.out = 41)
+image(1, key, matrix(key, nrow = 1), col = diverging,
+      axes = FALSE, xlab = "", ylab = "")
+axis(4, at = c(-1, -0.5, 0, 0.5, 1), las = 1, cex.axis = 0.75)
+mtext("Correlation", side = 4, line = 2.5, cex = 0.75, col = "#666666")
+
+layout(1)
+```
+
+### Study design
+
+All settings below were fixed before the study was run, and none was changed
+after seeing the results.
+
+```{r sim-design}
+sim_configs <- data.frame(
+  config = c("A", "B", "C"),
+  q = c(0.5, 0.5, 0.3),
+  m = c(20, 60, NA),
+  purpose = c(
+    "Narrow candidate cap",
+    "Wide candidate cap",
+    "Strict screening, no cap"
+  )
+)
+
+sim_seeds <- 101:120  # one seed per replicate, for data and search
+sim_p_max <- 4
+sim_delta <- 4        # Rashomon tolerance: Delta AIC <= 4
+
+knitr::kable(
+  data.frame(
+    Config = sim_configs$config,
+    q = sim_configs$q,
+    m = ifelse(is.na(sim_configs$m), "none", sim_configs$m),
+    Purpose = sim_configs$purpose
+  ),
+  caption = "Search configurations, fixed in advance"
+)
+```
+
+* **Replicates.** Each configuration runs on the same 20 simulated data sets,
+  seeds 101 to 120. The seed is passed to both `simulate_spider_data()` and
+  `spider()`. Seeds 1 to 4 were used while developing the package functions;
+  seeds 101 to 120 were used only for this study.
+* **Depth.** `p_max = 4`, one more than the number of blocks, so the search
+  can go beyond one predictor per block.
+* **Rashomon tolerance.** Delta AIC <= 4. Burnham and Anderson (2002) describe
+  models within 2 AIC units of the best as having substantial support and
+  those 4 to 7 units away as having considerably less. We use 4 rather than 2
+  because, during development, swapping one block member for another changed
+  AIC by roughly 2 to 6 units through sampling noise alone. A cut at 2 would
+  often keep only the single best model and hide the interchangeable
+  alternatives this study is about.
+
+Each run records:
+
+* **Time** of the `spider()` call (machine dependent), and the numbers of
+  **evaluated** and **retained** models across all dimensions.
+* **Best AIC**, and its **gap** to the lowest AIC that any configuration found
+  on the same data set.
+* **Blocks in the screening pool** and **blocks in the best model** (0 to 3).
+* **Rashomon set size**, the share of Rashomon models containing **all three
+  blocks**, and the share containing **any noise predictor**.
+* **Jaccard diversity**: the mean pairwise Jaccard distance between Rashomon
+  models (undefined when the set has a single model).
+* **Model sizes** of the Rashomon models.
+
+```{r sim-helpers}
+# Number of true blocks with at least one member in a predictor set
+blocks_recovered <- function(set, blocks) {
+  sum(vapply(blocks, function(b) any(b %in% set), logical(1)))
+}
+
+# Run one configuration on one simulated data set
+run_simulation <- function(config, seed) {
+
+  settings <- sim_configs[sim_configs$config == config, ]
+  m <- if (is.na(settings$m)) NULL else settings$m
+
+  sim <- simulate_spider_data(seed = seed)
+
+  time <- system.time(
+    fit <- spider(sim$y, sim$X, p_max = sim_p_max,
+                  q = settings$q, m = m, seed = seed)
+  )[["elapsed"]]
+
+  models <- extract_models(fit)
+  rs <- rashomon_set(fit, delta = sim_delta)
+
+  rs_blocks <- vapply(rs$predictor_set, blocks_recovered, numeric(1),
+                      blocks = sim$blocks)
+  rs_noise <- vapply(rs$predictor_set,
+                     function(s) any(s %in% sim$noise), logical(1))
+  distances <- jaccard_distance(rs)
+
+  list(
+    metrics = data.frame(
+      config = config,
+      seed = seed,
+      time = time,
+      evaluated = nrow(models),
+      retained = sum(models$selected),
+      screened = length(fit$id_screening),
+      screened_blocks = blocks_recovered(fit$id_screening, sim$blocks),
+      best_aic = rs$criterion[1],
+      best_blocks = rs_blocks[1],
+      rs_size = nrow(rs),
+      full_recovery = mean(rs_blocks == 3),
+      noise_share = mean(rs_noise),
+      jaccard = if (nrow(rs) > 1) {
+        mean(distances[upper.tri(distances)])
+      } else {
+        NA_real_
+      }
+    ),
+    sizes = data.frame(config = config, size = rs$dimension)
+  )
+}
+```
+
+```{r sim-run}
+sim_runs <- unlist(
+  lapply(sim_configs$config, function(config) {
+    lapply(sim_seeds, function(seed) run_simulation(config, seed))
+  }),
+  recursive = FALSE
+)
+
+sim_results <- do.call(rbind, lapply(sim_runs, `[[`, "metrics"))
+sim_sizes <- do.call(rbind, lapply(sim_runs, `[[`, "sizes"))
+
+# Gap to the lowest AIC found by any configuration on the same data set
+lowest_aic <- tapply(sim_results$best_aic, sim_results$seed, min)
+sim_results$gap <- sim_results$best_aic -
+  lowest_aic[as.character(sim_results$seed)]
+
+sim_summary <- aggregate(
+  cbind(time, evaluated, retained, screened, screened_blocks, best_aic,
+        gap, best_blocks, rs_size, full_recovery, noise_share, jaccard) ~
+    config,
+  data = sim_results,
+  FUN = function(x) mean(x, na.rm = TRUE),
+  na.action = na.pass
+)
+rownames(sim_summary) <- sim_summary$config
+```
+
+```{r sim-counts, include = FALSE}
+# Counts quoted in the text below
+by_config <- function(x) tapply(x, sim_results$config, sum)
+
+n_found_lowest <- by_config(sim_results$gap == 0)
+n_block_lost <- by_config(sim_results$screened_blocks < 3)
+n_single_model <- by_config(sim_results$rs_size == 1)
+
+s <- function(config, metric, digits = 1) {
+  round(sim_summary[config, metric], digits)
+}
+pct <- function(config, metric) {
+  paste0(round(100 * sim_summary[config, metric]), "%")
+}
+```
+
+### Results
+
+```{r sim-table}
+fmt <- function(x, digits) formatC(x, format = "f", digits = digits)
+as_pct <- function(x) paste0(round(100 * x), "%")
+
+summary_rows <- list(
+  "Time per run (ms)"                    = fmt(1000 * sim_summary$time, 0),
+  "Models evaluated"                     = fmt(sim_summary$evaluated, 1),
+  "Models retained"                      = fmt(sim_summary$retained, 1),
+  "Predictors in screening pool"         = fmt(sim_summary$screened, 1),
+  "Blocks in screening pool (of 3)"      = fmt(sim_summary$screened_blocks, 2),
+  "Best AIC"                             = fmt(sim_summary$best_aic, 1),
+  "Gap to lowest AIC found"              = fmt(sim_summary$gap, 1),
+  "Blocks in best model (of 3)"          = fmt(sim_summary$best_blocks, 2),
+  "Rashomon set size"                    = fmt(sim_summary$rs_size, 1),
+  "Rashomon models with all 3 blocks"    = as_pct(sim_summary$full_recovery),
+  "Rashomon models with a noise predictor" = as_pct(sim_summary$noise_share),
+  "Mean pairwise Jaccard distance"       = fmt(sim_summary$jaccard, 2)
+)
+
+summary_table <- do.call(rbind, summary_rows)
+colnames(summary_table) <- paste("Config", sim_summary$config)
+
+knitr::kable(
+  summary_table,
+  align = "r",
+  caption = paste(
+    "Mean over 20 replicates. Rashomon set: Delta AIC <=", sim_delta
+  )
+)
+```
+
+* **Cost.** Raising the cap from m = 20 to m = 60 increased the models
+  evaluated per run from `r s("A", "evaluated", 0)` to
+  `r s("B", "evaluated", 0)`.
+  Configuration C evaluated only `r s("C", "evaluated")` because its screening
+  pool held `r s("C", "screened", 0)` predictors instead of
+  `r s("A", "screened", 0)`. Every run took well under a second.
+* **Best model.** Configuration B reached the lowest AIC found on a data set
+  in `r n_found_lowest[["B"]]` of 20 replicates, A in
+  `r n_found_lowest[["A"]]` and C in `r n_found_lowest[["C"]]`. A's best
+  model was on average `r s("A", "gap")` AIC units behind; C's was
+  `r s("C", "gap")` units behind.
+* **Recovery.** With q = 0.5 (A and B) both the screening pool and the best
+  model contained all three blocks in every replicate. With q = 0.3 the pool
+  lost a whole block in `r n_block_lost[["C"]]` of 20 replicates, and the
+  best model recovered on average `r s("C", "best_blocks", 2)` of the 3
+  blocks.
+* **Rashomon sets.** Every Rashomon model under A and B contained all three
+  blocks, and no Rashomon model in any configuration contained a noise
+  predictor. The
+  models differ in which members represent each block, with a mean pairwise
+  Jaccard distance near `r s("B", "jaccard", 2)`. For two four-predictor
+  models, a distance of 0.4 means they share three of their four predictors
+  (3 shared out of 5 distinct). B's sets were larger than A's
+  (`r s("B", "rs_size")` against `r s("A", "rs_size")` models on average). The set held a single model in `r n_single_model[["A"]]` (A),
+  `r n_single_model[["B"]]` (B) and `r n_single_model[["C"]]` (C)
+  replicates.
+
+The Rashomon set for the first replicate under configuration B shows the
+interchangeability directly. Every model contains all three blocks. Four of
+them share `B1_1`, `B2_2` and `B3_2` and differ only in which extra block
+member they add; the other uses `B2_1` in place of `B2_2`. In the population
+these models fit equally well, so their AIC differences reflect sampling noise
+in the individual members.
+
+```{r sim-example}
+example_fit <- spider(
+  example_sim$y, example_sim$X,
+  p_max = sim_p_max, q = 0.5, m = 60, seed = 101
+)
+example_rs <- rashomon_set(example_fit, delta = sim_delta)
+
+knitr::kable(
+  example_rs[, c("dimension", "predictor_names", "criterion", "delta",
+                 "selected")],
+  digits = 2,
+  col.names = c("Size", "Predictors", "AIC", "Delta AIC", "Retained"),
+  caption = "Rashomon set, seed 101, configuration B"
+)
+```
+
+The model-size distribution of the Rashomon sets is shown below.
+
+```{r sim-sizes, fig.width = 6.5, fig.height = 4, fig.alt = "Grouped bar chart of the share of Rashomon models of each size, by configuration. Under configurations A and B almost all Rashomon models have four predictors. Under configuration C the shares are spread over two, three and four predictors."}
+size_share <- 100 * prop.table(
+  table(
+    factor(sim_sizes$config, levels = sim_configs$config),
+    factor(sim_sizes$size, levels = seq_len(sim_p_max))
+  ),
+  margin = 1
+)
+
+series_colors <- c(A = "#257de0", B = "#f47230", C = "#00b894")
+
+par(mar = c(4.5, 4.5, 3, 1), las = 1,
+    col.axis = "#666666", col.lab = "#666666", fg = "#c2c2c2")
+
+draw_bars <- function(add) {
+  barplot(size_share, beside = TRUE, col = series_colors, border = "white",
+          ylim = c(0, 100), axes = FALSE, add = add, axisnames = !add,
+          xlab = if (!add) "Model size (number of predictors)" else "",
+          ylab = if (!add) "Share of Rashomon models (%)" else "",
+          main = if (!add) "Size of Rashomon models by configuration" else "",
+          font.main = 1, cex.main = 0.95)
+}
+
+draw_bars(add = FALSE)
+abline(h = seq(0, 100, 25), col = "#e7e7e7")
+draw_bars(add = TRUE)
+axis(2, at = seq(0, 100, 25), lwd = 0)
+legend("topleft", legend = paste("Config", names(series_colors)),
+       fill = series_colors, border = NA, bty = "n", text.col = "#191919")
+
+knitr::kable(
+  round(unclass(size_share), 1),
+  caption = "Share of Rashomon models (%) by size; rows are configurations"
+)
+```
+
+Almost all Rashomon models under A and B have four predictors: one block
+represented twice and the others once. This is a property of the data rather
+than of SPIDER. Each member measures its block's signal with independent
+error, so two members of a block estimate that signal better than one, and the
+improvement in fit outweighs the AIC penalty for the extra predictor.
+
+### How results change as exploration narrows or widens
+
+**Widening the candidate cap** (A to B) roughly doubles the number of fits and
+returns larger Rashomon sets. SPIDER can only report models it evaluated, so a
+narrow cap under-counts the near-equivalent models that exist. The cap
+mattered less for the single best model: A found the same best model as B in
+`r n_found_lowest[["A"]]` of 20 replicates.
+
+**Narrowing the screening pool** (q = 0.3) restricts the search in a
+different way. The nine block members have similar marginal strength, so
+keeping only the best `r s("C", "screened", 0)` singletons often keeps members
+of two blocks and none of the third, which happened in
+`r n_block_lost[["C"]]` of 20 replicates. A block lost at screening can never
+return, because later dimensions only add screened predictors. The best model
+then misses a block, and its AIC is far worse. Configuration C nevertheless
+produced the largest Rashomon sets (`r s("C", "rs_size")` models on average),
+yet only `r pct("C", "full_recovery")` of those models contained all three
+blocks. Its models are near-equivalent to each other, not to the true
+structure.
+
+The general lesson is that a Rashomon set is defined relative to the models a
+search evaluated. A large set is evidence of many good models only if the
+search explored widely enough to include the good ones; screening that is too
+strict can produce a large but misleading set.
+
+**Reference.** Burnham, K. P., and Anderson, D. R. (2002). *Model Selection
+and Multimodel Inference: A Practical Information-Theoretic Approach* (2nd
+ed.). Springer.
+
 ## Implementation Bug and Correction
 
 ### Graphical Argument Conflicts
