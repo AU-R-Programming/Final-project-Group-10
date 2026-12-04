@@ -33,6 +33,13 @@ print.spider <- function(x, ...) {
   cat("Maximum dimension:   ", x$meta$p_max, "\n")
   cat("Completed depth:     ", x$meta$completed_depth, "\n")
 
+  # Identify the rank-weighted variant
+  if (identical(x$meta$variant$method, "rank-weighted")) {
+    cat("Sampling:            ",
+        paste0("rank-weighted (gamma = ", x$meta$variant$gamma, ")"),
+        "\n")
+  }
+
   # Display model counts
   cat("\n")
   cat("Models evaluated:    ", n_evaluated, "\n")

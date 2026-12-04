@@ -13,7 +13,8 @@ spider(
   family = "gaussian",
   eval_func = stats::AIC,
   seed = 123,
-  quantile_type = 1
+  quantile_type = 1,
+  gamma = 0
 )
 }
 \arguments{
@@ -40,6 +41,11 @@ Defaults to AIC.}
 
 \item{quantile_type}{Integer specifying the quantile calculation
 method, from 1 to 9. Defaults to type 1.}
+
+\item{gamma}{Nonnegative strength of rank weighting for the
+Rank-weighted SPIDER variant. The default, 0, gives baseline
+SPIDER with uniform candidate sampling. See the
+"Rank-weighted variant" section.}
 }
 \value{
 An object of class "spider" containing:
@@ -51,6 +57,9 @@ An object of class "spider" containing:
 \item thresholds: Dimension-specific retention thresholds.
 \item meta: Search settings, predictor names, completed depth,
 stopping reason, warnings, and reproducibility information.
+\code{meta$variant} records the sampling method ("baseline" or
+"rank-weighted"), \code{gamma}, the pre-fit score used for ranking,
+and the dimensions where rank-weighted sampling occurred.
 }
 }
 \description{
@@ -77,6 +86,36 @@ Model fitting and evaluation warnings are recorded in the
 returned metadata. Random sampling is conducted within a
 temporary seed scope to preserve the user's external RNG state.
 }
+\section{Rank-weighted variant}{
+
+When \code{gamma > 0} and more than \code{m} candidates are available at a
+dimension, the \code{m} candidates are drawn with unequal probabilities
+instead of uniformly. A candidate's own criterion is unknown until
+it is fitted, so each candidate is scored by its best parent: the
+smallest criterion among the retained models of the previous
+dimension that it extends by one predictor.
+
+The \code{K} available candidates are ranked by this score (rank 1 is
+best; tied scores share their average rank). Ranks are rescaled to
+\code{u = (rank - 1) / (K - 1)}, which lies between 0 and 1, and \code{m}
+candidates are drawn without replacement with weights proportional
+to \code{exp(-gamma * u)}. Draws are sequential, so each draw is
+proportional to the weights of the candidates not yet drawn.
+
+\code{gamma = 0} gives equal weights. Increasing \code{gamma} moves sampling
+toward the children of the best parents and approaches a greedy
+search: the best-ranked candidate is at most \code{exp(gamma)} times as
+likely as the worst to be drawn first (exactly \code{exp(gamma)} when
+neither is tied). Because the weights use ranks
+rather than raw criterion values, they do not depend on the scale
+of the criterion.
+
+With \code{gamma = 0} the baseline sampler is used, so the results are
+identical to baseline SPIDER for the same seed. Dimensions with at
+most \code{m} available candidates are evaluated in full and are not
+affected by \code{gamma}.
+}
+
 \examples{
 set.seed(123)
 X <- matrix(rnorm(100), nrow = 20, ncol = 5)
@@ -85,5 +124,9 @@ y <- rnorm(20)
 result <- spider(y, X, p_max = 3, q = 0.5, m = 10)
 result$group
 result$criteria
+
+# Rank-weighted variant: m = 2 forces sampling at dimension 2
+variant <- spider(y, X, p_max = 3, q = 0.5, m = 2, gamma = 2)
+variant$meta$variant
 
 }

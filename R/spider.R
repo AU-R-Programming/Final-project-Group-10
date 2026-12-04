@@ -20,6 +20,10 @@
 #' @param seed Nonnegative integer seed for reproducible sampling.
 #' @param quantile_type Integer specifying the quantile calculation
 #'   method, from 1 to 9. Defaults to type 1.
+#' @param gamma Nonnegative strength of rank weighting for the
+#'   Rank-weighted SPIDER variant. The default, 0, gives baseline
+#'   SPIDER with uniform candidate sampling. See the
+#'   "Rank-weighted variant" section.
 #'
 #' @details
 #' All singleton models are evaluated before establishing the
@@ -40,6 +44,34 @@
 #' returned metadata. Random sampling is conducted within a
 #' temporary seed scope to preserve the user's external RNG state.
 #'
+#' @section Rank-weighted variant:
+#' When `gamma > 0` and more than `m` candidates are available at a
+#' dimension, the `m` candidates are drawn with unequal probabilities
+#' instead of uniformly. A candidate's own criterion is unknown until
+#' it is fitted, so each candidate is scored by its best parent: the
+#' smallest criterion among the retained models of the previous
+#' dimension that it extends by one predictor.
+#'
+#' The `K` available candidates are ranked by this score (rank 1 is
+#' best; tied scores share their average rank). Ranks are rescaled to
+#' `u = (rank - 1) / (K - 1)`, which lies between 0 and 1, and `m`
+#' candidates are drawn without replacement with weights proportional
+#' to `exp(-gamma * u)`. Draws are sequential, so each draw is
+#' proportional to the weights of the candidates not yet drawn.
+#'
+#' `gamma = 0` gives equal weights. Increasing `gamma` moves sampling
+#' toward the children of the best parents and approaches a greedy
+#' search: the best-ranked candidate is at most `exp(gamma)` times as
+#' likely as the worst to be drawn first (exactly `exp(gamma)` when
+#' neither is tied). Because the weights use ranks
+#' rather than raw criterion values, they do not depend on the scale
+#' of the criterion.
+#'
+#' With `gamma = 0` the baseline sampler is used, so the results are
+#' identical to baseline SPIDER for the same seed. Dimensions with at
+#' most `m` available candidates are evaluated in full and are not
+#' affected by `gamma`.
+#'
 #' @return An object of class "spider" containing:
 #' \itemize{
 #'   \item group: Candidate model matrices by dimension.
@@ -49,6 +81,9 @@
 #'   \item thresholds: Dimension-specific retention thresholds.
 #'   \item meta: Search settings, predictor names, completed depth,
 #'     stopping reason, warnings, and reproducibility information.
+#'     `meta$variant` records the sampling method ("baseline" or
+#'     "rank-weighted"), `gamma`, the pre-fit score used for ranking,
+#'     and the dimensions where rank-weighted sampling occurred.
 #' }
 #'
 #' @examples
@@ -59,6 +94,10 @@
 #' result <- spider(y, X, p_max = 3, q = 0.5, m = 10)
 #' result$group
 #' result$criteria
+#'
+#' # Rank-weighted variant: m = 2 forces sampling at dimension 2
+#' variant <- spider(y, X, p_max = 3, q = 0.5, m = 2, gamma = 2)
+#' variant$meta$variant
 #'
 #' @export
 
@@ -71,7 +110,8 @@ spider <- function(
     family = "gaussian",
     eval_func = stats::AIC,
     seed = 123,
-    quantile_type = 1
+    quantile_type = 1,
+    gamma = 0
 ) {
 
   # 1. Validate inputs
@@ -156,6 +196,11 @@ spider <- function(
     stop("quantile_type must be an integer between 1 and 9.")
   }
 
+  # Validate rank-weighting strength
+  if (!is_scalar_numeric(gamma) || gamma < 0) {
+    stop("gamma must be a single nonnegative finite number.")
+  }
+
   # Assign names to unnamed predictors
   if (is.null(colnames(X))) {
     colnames(X) <- paste0("X", seq_len(p))
@@ -193,6 +238,7 @@ spider <- function(
   completed_depth <- 0L
   stopping_reason <- NA_character_
   fit_warnings <- character(0)
+  weighted_dimensions <- integer(0)
 
   # 3. Evaluate singleton models
 
@@ -291,8 +337,30 @@ spider <- function(
         break
       }
 
-      # Apply the candidate cap
-      candidates <- sample_candidates(candidates, m)
+      # Apply the candidate cap. The variant replaces uniform
+      # sampling only when sampling is needed and gamma > 0.
+      if (gamma > 0 && nrow(candidates) > m) {
+
+        # Score each candidate by its best retained parent
+        prefit_scores <- candidate_parent_scores(
+          candidates,
+          parents,
+          criteria[[d - 1L]][selected_group[[d - 1L]]]
+        )
+
+        candidates <- sample_candidates_ranked(
+          candidates,
+          m,
+          prefit_scores,
+          gamma
+        )
+
+        weighted_dimensions <- c(weighted_dimensions, as.integer(d))
+
+      } else {
+
+        candidates <- sample_candidates(candidates, m)
+      }
 
       # Store candidate models
       group[[d]] <- candidates
@@ -391,6 +459,16 @@ spider <- function(
     completed_depth = completed_depth,
     stopping_reason = stopping_reason,
     warnings = fit_warnings,
+    variant = list(
+      method = if (gamma > 0) "rank-weighted" else "baseline",
+      gamma = gamma,
+      pre_fit_score = if (gamma > 0) {
+        "minimum criterion among retained parents"
+      } else {
+        NA_character_
+      },
+      weighted_dimensions = weighted_dimensions
+    ),
     r_version = R.version.string,
     package_version = if (isNamespace(environment(spider))) {
       as.character(getNamespaceVersion(environment(spider)))
@@ -548,6 +626,82 @@ sample_candidates <- function(candidates, m) {
       n = n_candidates,
       size = m,
       replace = FALSE
+    )
+
+    candidates <- candidates[
+      sampled_rows,
+      ,
+      drop = FALSE
+    ]
+  }
+
+  return(candidates)
+}
+
+# Internal function for the rank-weighted variant's pre-fit score.
+# Each candidate receives the smallest criterion among the retained
+# parents it extends, i.e. its subsets with one predictor removed.
+candidate_parent_scores <- function(candidates, parents, parent_scores) {
+
+  # Canonical keys of the retained parents
+  parent_keys <- apply(parents, 1, paste, collapse = ",")
+
+  apply(candidates, 1, function(child) {
+
+    # Keys of every subset with one predictor removed
+    subset_keys <- vapply(
+      seq_along(child),
+      function(k) paste(child[-k], collapse = ","),
+      character(1)
+    )
+
+    # Every candidate was generated from at least one retained parent
+    min(
+      parent_scores[match(subset_keys, parent_keys)],
+      na.rm = TRUE
+    )
+  })
+}
+
+# Internal function converting pre-fit scores into sampling
+# probabilities. Smaller scores rank first and ties share their
+# average rank. Ranks are rescaled to [0, 1] so that gamma has the
+# same meaning whatever the number of candidates.
+rank_weights <- function(scores, gamma) {
+
+  n_scores <- length(scores)
+
+  if (n_scores == 1L) {
+    return(1)
+  }
+
+  ranks <- rank(scores, ties.method = "average")
+
+  scaled_ranks <- (ranks - 1) / (n_scores - 1)
+
+  # Shift so the best weight is 1, and keep every weight positive
+  # so very large gamma values cannot underflow to zero
+  weights <- pmax(
+    exp(-gamma * (scaled_ranks - min(scaled_ranks))),
+    .Machine$double.xmin
+  )
+
+  weights / sum(weights)
+}
+
+# Internal function applying the candidate cap with rank weights
+sample_candidates_ranked <- function(candidates, m, scores, gamma) {
+
+  n_candidates <- nrow(candidates)
+
+  # Sample only when the candidate cap is exceeded
+  if (n_candidates > m) {
+
+    sampled_rows <- sample.int(
+      n = n_candidates,
+      size = m,
+      replace = FALSE,
+      prob = rank_weights(scores, gamma)
     )
 
     candidates <- candidates[
