@@ -18,8 +18,6 @@ remotes::install_github(
 )
 ```
 
-The repository is private during development and requires authorized GitHub access.
-
 ## Example
 
 ```r

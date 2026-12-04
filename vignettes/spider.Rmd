@@ -166,9 +166,11 @@ devtools::test()
 | Reproducibility | 27 |
 | Edge cases | 91 |
 | Methods and helpers | 56 |
-| **Total** | **281** |
+| Rank-weighted invariant | 172 |
+| **Total** | **453** |
 
-All 281 expectations passed with zero failures, warnings, or skipped tests.
+The complete test suite passed with zero failures, warnings, or skipped tests. The 453 passing expectations are reflected int he total. 
+Simulation, College analysis, and equal-budget variant comparisons were executed locally and interpreted using the observed results.
 
 ### Formal Package Check
 
@@ -471,6 +473,7 @@ knitr::kable(
     caption = "Signal block recovery among Rashomon models."
 )
 ```
+
 
 ### Interpretation
 
