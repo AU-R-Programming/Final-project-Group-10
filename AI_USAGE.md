@@ -16,6 +16,10 @@ ChatGPT assisted with the following aspects of package development:
 - Identification and correction of implementation issues.
 - Development of README.md, roxygen2 documentation, and vignette sections describing implementation bugs and package validation.
 - Establishment of an outline for DESIGN.md.
+- Development of the correlated Gaussian simulation generator and simulation analysis.
+- Development of the College training/test analysis, Rashomon filtering, predictor inclusion analysis, and Jaccard diversity calculations.
+- Implementation and testing of the rank-weighted SPIDER variant.
+- Interpretation of empirical results and preparation of the corresponding vignette sections.
 
 AI-generated code was implemented incrementally and evaluated through manual calculations, independent comparisons, and automated testing.
 
@@ -77,9 +81,11 @@ All testing and package validation commands were executed locally by the group.
 | Reproducibility | 27 |
 | Edge cases | 91 |
 | Methods and helpers | 56 |
-| **Total** | **281** |
+| Rank-weighted invariant | 172 |
+| **Total** | **453** |
 
-The complete baseline test suite passed with zero failures, warnings, or skipped tests.
+The complete test suite passed with zero failures, warnings, or skipped tests. The 453 passing expectations are reflected int he total. 
+Simulation, College analysis, and equal-budget variant comparisons were executed locally and interpreted using the observed results.
 
 ### Package Validation
 

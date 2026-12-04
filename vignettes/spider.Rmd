@@ -18,6 +18,43 @@ knitr::opts_chunk$set(
 library(spider)
 ```
 
+## Package Installation
+
+The package repository is available at:
+
+https://github.com/AU-R-Programming/Final-project-Group-10
+
+Install the package from GitHub using:
+
+```r
+remotes::install_github(
+    "AU-R-Programming/Final-project-Group-10"
+)
+```
+
+## Minimal Baseline Example
+
+```{r baseline-example}
+library(spider)
+
+set.seed(123)
+
+X_example <- matrix(rnorm(100), nrow = 20, ncol = 5)
+y_example <- rnorm(20)
+
+example_result <- spider(
+    y_example, X_example,
+    p_max = 3, q = 0.5, m = 10,
+    seed = 123
+)
+
+print(example_result)
+
+summary(example_result)
+
+extract_models(example_result)
+```
+
 ## Implementation Bug and Correction
 
 ### Graphical Argument Conflicts
@@ -956,3 +993,39 @@ These findings suggest that preferential sampling concentrates exploration aroun
 Both algorithms recovered all three latent signal blocks in every final Rashomon model. Observed execution times were similar, although the small number of runs and short execution times prevent meaningful conclusions about computational speed.
 
 Overall, rank-weighted sampling demonstrated a favorable trade-off between model quality and computational effort in this simulation. However, these findings are limited to one simulated dataset, three search seeds, and one positive gamma setting. They do not establish universal superiority over uniform sampling.
+
+## General Limitations
+
+SPIDER is a model-search heuristic rather than an exhaustive subset-selection procedure. Its results depend on the screening quantile, candidate cap, maximum model dimension, evaluation criterion, and random seed.
+
+Predictors excluded during singleton screening cannot enter subsequent models, potentially excluding variables that are informative only when combined with other predictors.
+
+Dimension-specific retention does not guarantee global model optimality. Similarly, the final Rashomon subsets are defined relative to the best evaluated model rather than the best possible model across the complete model space.
+
+The simulation and variant comparisons are limited to one simulated dataset, and the College analysis uses one training/test split. Additional simulations, resampling, and independent datasets would be necessary to establish the generalizability and stability of the findings.
+
+The current implementation supports Gaussian linear regression and requires finite numeric input data.
+
+## Division of Labor
+
+Christopher Boll completed the package initialization, baseline SPIDER implementation, S3 methods and helpers, automated testing, bug reporting, simulation study, College dataset analysis, rank-weighted variant implementation and comparison, and associated package documentation.
+
+Project responsibilities were initially distributed among the three group members through GitHub issues. The division of labor reported here reflects completed contributions rather than the original assignments.
+
+
+## Reproducibility and AI Usage
+
+All stochastic analyses use explicitly specified random seeds.
+The simulation, training/test split, and model searches can
+be reproduced using the code provided in this report.
+
+AI assistance, implementation corrections, and independent
+verification are documented in AI_USAGE.md in the project
+repository.
+
+## Session Information
+
+```{r session-information}
+sessionInfo()
+```
+

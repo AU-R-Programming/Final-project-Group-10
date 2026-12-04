@@ -43,6 +43,17 @@ result$group
 result$criteria
 result$selected_group
 ```
+## Additional Functionality
+
+The package also provides:
+
+- `print()` and `summary()` methods for SPIDER search objects.
+- `plot()` for criterion distributions and model counts.
+- `extract_models()` for tidy model extraction.
+- `simulate_spider_data()` for reproducible correlated Gaussian data.
+- `spider_weighted()` for rank-weighted candidate sampling.
+
+The package vignette demonstrates the simulation study, real-data analysis, and comparison of baseline and rank-weighted SPIDER.
 
 ## Authors
 
