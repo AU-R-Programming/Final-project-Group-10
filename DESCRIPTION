@@ -18,6 +18,7 @@ Config/roxygen2/version: 8.1.1
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
 Suggests: 
+    ISLR2,
     knitr,
     rmarkdown,
     testthat (>= 3.0.0)

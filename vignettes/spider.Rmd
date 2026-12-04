@@ -448,3 +448,313 @@ Structural diversity was evident across all configurations. For example, the mod
 The narrow configuration produced the largest Rashomon subset, despite substantially worse overall AIC values. This illustrates that the number of near-optimal models should not be interpreted independently of the reference criterion value. Each Rashomon subset was defined relative to the best model found within its respective search.
 
 These findings demonstrate the trade-off between computational effort, model quality, and structural diversity. However, the results represent one simulated dataset and selected search seeds. They do not establish that SPIDER identifies every near-optimal model or that the moderate configuration is universally preferable.
+
+
+## Real-Data Analysis: College Dataset
+
+### Data Preparation
+
+The College dataset from ISLR2 is used to investigate
+alternative regression models predicting out-of-state tuition
+(Outstate).
+
+Observations containing missing values are excluded before
+splitting. The categorical Private variable is represented
+using treatment coding, with No as the reference category.
+
+An 80/20 training/test split is generated reproducibly.
+Model selection is conducted exclusively on the training data.
+
+```{r college-preparation}
+college_data <- ISLR2::College
+
+n_original <- nrow(college_data)
+
+college_data <- college_data[
+    complete.cases(college_data), , drop = FALSE
+]
+
+college_data$Private <- factor(
+    college_data$Private,
+    levels = c("No", "Yes")
+)
+
+# Reproducible training/test split
+train_indices <- withr::with_seed(2026, {
+    sample.int(
+        nrow(college_data),
+        size = floor(0.8 * nrow(college_data))
+    )
+})
+
+college_train <- college_data[
+    train_indices, , drop = FALSE
+]
+
+college_test <- college_data[
+    -train_indices, , drop = FALSE
+]
+
+# Construct matching numeric design matrices
+make_college_matrix <- function(dat) {
+
+    model.matrix(
+        Outstate ~ .,
+        data = dat,
+        contrasts.arg = list(
+            Private = contr.treatment(c("No", "Yes"))
+        )
+    )[, -1, drop = FALSE]
+}
+
+X_train <- make_college_matrix(college_train)
+X_test <- make_college_matrix(college_test)
+
+y_train <- college_train$Outstate
+y_test <- college_test$Outstate
+
+stopifnot(
+    identical(colnames(X_train), colnames(X_test)),
+    all(is.finite(X_train)),
+    all(is.finite(X_test))
+)
+
+data.frame(
+    original_observations = n_original,
+    excluded_observations = n_original - nrow(college_data),
+    training_observations = nrow(X_train),
+    testing_observations = nrow(X_test),
+    predictors = ncol(X_train)
+)
+```
+
+### Training-Data Model Search
+
+The maximum model dimension is six, the retention quantile
+is 0.8, and the candidate cap is 100. These settings are
+established before evaluating test-set performance.
+
+```{r college-search}
+college_result <- spider(
+    y = y_train,
+    X = X_train,
+    p_max = 6,
+    q = 0.8,
+    m = 100,
+    seed = 123
+)
+
+college_summary <- summary(college_result)
+
+knitr::kable(
+    college_summary,
+    digits = 3,
+    caption = "College search results by model dimension."
+)
+```
+
+```{r college-criterion, fig.width=7, fig.height=4}
+plot(
+    college_result,
+    type = "criterion",
+    main = "College Training-Data AIC by Model Dimension",
+    ylab = "AIC"
+)
+```
+
+### Identification of the Rashomon Subset
+
+The final Rashomon subset includes all finite evaluated
+models within two AIC units of the best evaluated model
+across all model dimensions.
+
+```{r college-rashomon}
+college_models <- extract_models(college_result)
+
+college_rashomon <- rashomon_subset(
+    college_models,
+    delta = 2
+)
+
+college_rashomon <- college_rashomon[
+    order(college_rashomon$criterion), , drop = FALSE
+]
+
+knitr::kable(
+    college_rashomon[, c(
+        "dimension",
+        "predictor_names",
+        "criterion",
+        "delta_aic"
+    )],
+    digits = 3,
+    caption = "Final training-data Rashomon models."
+)
+```
+
+### Independent Test-Set Evaluation
+
+Each final model is refitted using the complete training
+dataset. Predictions are subsequently generated for the
+held-out test observations.
+
+Predictive performance is quantified using root mean
+squared error (RMSE):
+
+$$
+RMSE=\sqrt{\frac{1}{n_{test}}
+\sum_{i=1}^{n_{test}}(y_i-\hat{y}_i)^2}.
+$$
+
+```{r college-test-performance}
+college_rashomon$test_rmse <- vapply(
+    college_rashomon$predictor_set,
+    function(indices) {
+
+        train_design <- cbind(
+            Intercept = 1,
+            X_train[, indices, drop = FALSE]
+        )
+
+        test_design <- cbind(
+            Intercept = 1,
+            X_test[, indices, drop = FALSE]
+        )
+
+        fit <- lm.fit(
+            x = train_design,
+            y = y_train
+        )
+
+        stopifnot(fit$rank == ncol(train_design))
+
+        predictions <- drop(
+            test_design %*% fit$coefficients
+        )
+
+        sqrt(mean((y_test - predictions)^2))
+    },
+    numeric(1)
+)
+
+college_performance <- college_rashomon[, c(
+    "model_key",
+    "predictor_names",
+    "criterion",
+    "delta_aic",
+    "test_rmse"
+)]
+
+knitr::kable(
+    college_performance,
+    digits = 3,
+    caption = "Held-out test performance of final models."
+)
+```
+
+### Predictor Inclusion
+
+Predictor inclusion frequencies describe how frequently
+each observed predictor occurs across the final Rashomon
+models.
+
+```{r college-inclusion, fig.width=8, fig.height=5}
+inclusion_counts <- tabulate(
+    unlist(college_rashomon$predictor_set),
+    nbins = ncol(X_train)
+)
+
+college_inclusion <- data.frame(
+    predictor = colnames(X_train),
+    count = inclusion_counts,
+    proportion = inclusion_counts / nrow(college_rashomon)
+)
+
+college_inclusion <- college_inclusion[
+    order(-college_inclusion$count), , drop = FALSE
+]
+
+knitr::kable(
+    college_inclusion,
+    digits = 3,
+    caption = "Predictor inclusion among Rashomon models."
+)
+
+barplot(
+    rev(college_inclusion$proportion),
+    names.arg = rev(college_inclusion$predictor),
+    horiz = TRUE,
+    las = 1,
+    cex.names = 0.7,
+    xlim = c(0, 1),
+    col = "steelblue",
+    xlab = "Inclusion Proportion",
+    main = "Rashomon Predictor Inclusion"
+)
+```
+
+### Structural Model Diversity
+
+Pairwise Jaccard distances quantify differences in model
+composition among the final Rashomon models.
+
+```{r college-diversity}
+college_sets <- college_rashomon$predictor_set
+
+college_jaccard <- data.frame(
+    evaluated_models = nrow(college_models),
+    retained_models = sum(college_models$selected),
+    rashomon_models = nrow(college_rashomon),
+    evaluated_diversity = mean_jaccard(
+        college_models$predictor_set
+    ),
+    rashomon_diversity = mean_jaccard(college_sets)
+)
+
+knitr::kable(
+    college_jaccard,
+    digits = 3,
+    caption = "College model diversity."
+)
+
+if (length(college_sets) >= 2L) {
+
+    pairs <- combn(seq_along(college_sets), 2)
+
+    college_pairwise <- data.frame(
+        model_1 = college_rashomon$model_key[pairs[1, ]],
+        model_2 = college_rashomon$model_key[pairs[2, ]],
+        distance = apply(pairs, 2, function(pair) {
+            jaccard_distance(
+                college_sets[[pair[1]]],
+                college_sets[[pair[2]]]
+            )
+        })
+    )
+
+    knitr::kable(
+        college_pairwise,
+        digits = 3,
+        caption = "Pairwise Rashomon model Jaccard distances."
+    )
+
+} else {
+
+    cat("At least two models are required for pairwise diversity.")
+}
+```
+### Interpretation
+
+The College analysis included 777 observations, with 621 assigned to training and 156 reserved for independent testing. No observations were excluded due to missing values.
+
+SPIDER evaluated 508 models and retained 407 during the dimension-specific search. The best observed training AIC decreased from 11669.16 for singleton models to 11235.78 for six-predictor models.
+
+Only one evaluated model satisfied the predefined global AIC tolerance of two units. This model included private institution status, part-time undergraduate enrollment, room and board costs, percentage of faculty with PhDs, alumni donation percentage, and instructional expenditure per student.
+
+The selected model achieved a held-out test RMSE of $2184.79.
+
+The evaluated models exhibited substantial structural diversity, with a mean pairwise Jaccard distance of 0.832. However, pairwise diversity could not be calculated for the final Rashomon subset because it contained only one model. Predictor inclusion frequencies therefore describe the composition of that model rather than stability across alternative models.
+
+Unlike the simulation study, the College analysis did not identify multiple near-optimal models under the specified search settings and AIC tolerance. This does not establish that alternative near-optimal models are absent from the complete model space, because SPIDER evaluates only a subset of possible predictor combinations.
+
+These results illustrate the distinction between diversity among evaluated models and diversity among near-optimal models. Held-out test performance was used exclusively for final predictive evaluation rather than model selection or parameter tuning.
