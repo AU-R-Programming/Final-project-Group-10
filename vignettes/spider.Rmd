@@ -413,6 +413,366 @@ strict can produce a large but misleading set.
 and Multimodel Inference: A Practical Information-Theoretic Approach* (2nd
 ed.). Springer.
 
+## Variant Comparison: Rank-weighted SPIDER
+
+### The modified sampling rule
+
+Baseline SPIDER draws the `m` candidates of a dimension uniformly at random
+whenever more than `m` are available. Rank-weighted SPIDER, run with
+`spider(..., gamma = )`, draws them with unequal probabilities instead.
+
+A candidate's own AIC is unknown until it is fitted, so each candidate is
+scored before fitting by its **best parent**: the lowest AIC among the
+retained models of the previous dimension that it extends by one predictor.
+The `K` available candidates are ranked by this pre-fit score (rank 1 is best;
+tied scores share their average rank) and given `u = (rank - 1) / (K - 1)`,
+which runs from 0 for the best to 1 for the worst. The `m` candidates are then
+drawn without replacement with weights proportional to `exp(-gamma * u)`.
+
+The default `gamma = 0` uses the baseline sampler, so its results are
+identical to baseline SPIDER. The test suite checks this against a snapshot
+of baseline output saved before the variant was written. The settings of a
+run are stored in `meta$variant`.
+
+### How gamma moves sampling from uniform toward greedy
+
+To see the weights on real data, take the dimension-2 candidates of the
+seed-101 data set with q = 0.5. The 8 screened predictors give 28 candidate
+pairs, and each pair's pre-fit score is the better AIC of its two singleton
+parents.
+
+```{r variant-weights}
+singletons <- spider(example_sim$y, example_sim$X,
+                     p_max = 1, q = 0.5, seed = 101)
+singleton_aic <- singletons$criteria[[1]]
+
+# Every pair of screened predictors is a dimension-2 candidate
+pool <- t(combn(sort(singletons$id_screening), 2))
+prefit <- pmin(singleton_aic[pool[, 1]], singleton_aic[pool[, 2]])
+
+# The documented rank-weighting rule
+rank_weight <- function(scores, gamma) {
+  u <- (rank(scores, ties.method = "average") - 1) / (length(scores) - 1)
+  w <- exp(-gamma * u)
+  w / sum(w)
+}
+
+# The alternative this variant avoids: a softmax of raw AIC
+softmax_aic <- function(scores) {
+  w <- exp(-(scores - min(scores)))
+  w / sum(w)
+}
+
+schemes <- list(
+  "gamma = 0 (baseline)" = rank_weight(prefit, 0),
+  "gamma = 1"            = rank_weight(prefit, 1),
+  "gamma = 3"            = rank_weight(prefit, 3),
+  "gamma = 10"           = rank_weight(prefit, 10),
+  "Softmax of raw AIC"   = softmax_aic(prefit)
+)
+
+best_parent_children <- prefit == min(prefit)
+
+knitr::kable(
+  data.frame(
+    Scheme = names(schemes),
+    effective = vapply(schemes, function(p) 1 / sum(p^2), numeric(1)),
+    largest = vapply(schemes, max, numeric(1)),
+    best_parent = vapply(schemes, function(p) sum(p[best_parent_children]),
+                         numeric(1)),
+    ratio = vapply(schemes, function(p) formatC(max(p) / min(p),
+                                                format = "g", digits = 3),
+                   character(1))
+  ),
+  digits = 3,
+  row.names = FALSE,
+  col.names = c("Scheme", "Effective number of candidates",
+                "Largest probability",
+                "Probability on best singleton's children",
+                "Best / worst weight"),
+  caption = paste("Probability that each candidate is drawn first;",
+                  nrow(pool), "candidates, seed 101")
+)
+```
+
+```{r variant-weights-plot, fig.width = 6.5, fig.height = 4, fig.alt = "Line chart of the probability that each of 28 candidates is drawn first, with candidates ordered from best to worst pre-fit score. The gamma = 0 line is flat. Lines for gamma = 1, 3 and 10 tilt increasingly toward the best candidates. The dashed softmax line puts all probability on the first seven candidates and zero on the rest."}
+candidate_order <- order(prefit)
+
+scheme_colors <- c("#84b9f3", "#338ced", "#1b64be", "#0e3d7e", "#f47230")
+scheme_lty <- c(1, 1, 1, 1, 2)
+
+par(mar = c(4.5, 4.5, 3, 1), las = 1,
+    col.axis = "#666666", col.lab = "#666666", fg = "#c2c2c2")
+
+plot(NA, xlim = c(1, nrow(pool)), ylim = c(0, 0.16), axes = FALSE,
+     xlab = "Candidates, best pre-fit score first",
+     ylab = "Probability of being drawn first",
+     main = "Sampling weights on one candidate pool (seed 101)",
+     font.main = 1, cex.main = 0.95)
+abline(h = seq(0, 0.15, 0.05), col = "#e7e7e7")
+axis(1, at = c(1, seq(5, nrow(pool), 5)), lwd = 0)
+axis(2, at = seq(0, 0.15, 0.05), lwd = 0)
+
+for (i in seq_along(schemes)) {
+  lines(seq_len(nrow(pool)), schemes[[i]][candidate_order],
+        col = scheme_colors[i], lty = scheme_lty[i], lwd = 2)
+}
+
+legend("topright", legend = names(schemes), col = scheme_colors,
+       lty = scheme_lty, lwd = 2, bty = "n", text.col = "#191919")
+```
+
+`gamma` works on ranks, so its effect depends only on the order of the
+candidates. With `gamma = 0` every candidate has the same weight. As `gamma`
+grows the weights tilt toward candidates with better parents: the best-ranked
+candidate is up to `exp(gamma)` times as likely as the worst (exactly that
+when neither end is tied), which is about 2.7 for `gamma = 1`, 20 for
+`gamma = 3` and 22,000 for `gamma = 10`. The table shows smaller ratios here
+because seven candidates tie for the best score. The effective
+number of candidates, `1 / sum(p^2)`, falls from
+`r round(1 / sum(schemes[[1]]^2), 1)` to
+`r round(1 / sum(schemes[[4]]^2), 1)` over that range. Children of the same
+parent share the parent's score, so a large `gamma` concentrates the sample
+on the lineages of the best parents. In the limit the draw stops being random
+and simply takes the `m` candidates with the best pre-fit scores, which is a
+greedy search.
+
+### Why a softmax of raw AIC collapses onto one model
+
+An obvious alternative is to weight candidates by `exp(-AIC)` directly. That
+fails because AIC differences are large on the exponential scale. In this
+pool the best singleton's AIC is
+`r round(sort(unique(prefit))[2] - min(prefit), 1)` units below the next
+parent's, so its children are about
+`r formatC(round(exp(sort(unique(prefit))[2] - min(prefit)), -3), format = "d", big.mark = ",")`
+times more likely to be drawn than any other candidate. Together, those
+`r sum(best_parent_children)` children carry all but
+`r formatC(1 - sum(schemes[["Softmax of raw AIC"]][best_parent_children]), format = "e", digits = 1)`
+of the probability. The sample stops being random: it starts with the
+children of a single model, the best singleton, for every seed, and only
+reaches other parents once those children are used up. The collapse also
+depends on the data rather than on a tuning choice: AIC is a sum over
+observations, so its differences grow with the sample size and the same
+softmax becomes greedier as n grows. Ranks avoid both problems, because the
+largest weight ratio is at most `exp(gamma)` whatever the scale of the
+criterion or the sample size.
+
+### Equal-budget comparison
+
+The comparison was fixed before it was run:
+
+* **Budget.** q = 0.5, m = 20 and `p_max = 4` for every method:
+  configuration A of the simulation study, where sampling limits the search.
+* **Data and seeds.** The same 20 simulated data sets, seeds 101 to 120, with
+  the same search seed for every method.
+* **Methods.** `gamma` = 0 (the baseline), 1, 3 and 10.
+* **Reference.** An uncapped baseline search (m = `NULL`, same q and
+  `p_max`) on each data set. The **best reachable AIC** of a data set is the
+  lowest AIC found there by any run, including this reference.
+* **Rashomon set.** Delta AIC <= `r sim_delta`, as before.
+
+```{r variant-run}
+variant_gammas <- c(0, 1, 3, 10)
+variant_q <- 0.5
+variant_m <- 20
+
+mean_jaccard <- function(sets) {
+  if (length(sets) < 2) {
+    return(NA_real_)
+  }
+  d <- jaccard_distance(sets)
+  mean(d[upper.tri(d)])
+}
+
+run_variant <- function(sim, gamma, seed) {
+
+  time <- system.time(
+    fit <- spider(sim$y, sim$X, p_max = sim_p_max, q = variant_q,
+                  m = variant_m, seed = seed, gamma = gamma)
+  )[["elapsed"]]
+
+  models <- extract_models(fit)
+  rs <- rashomon_set(fit, delta = sim_delta)
+
+  # Evaluated models of the largest size, and the best singleton
+  top <- models$predictor_set[models$dimension == sim_p_max]
+  best_single <- which.min(fit$criteria[[1]])
+
+  data.frame(
+    gamma = gamma,
+    seed = seed,
+    time = time,
+    fits = nrow(models),
+    best_aic = rs$criterion[1],
+    rs_size = nrow(rs),
+    full_recovery = mean(vapply(rs$predictor_set, blocks_recovered,
+                                numeric(1), blocks = sim$blocks) == 3),
+    rs_jaccard = mean_jaccard(rs$predictor_set),
+    top_jaccard = mean_jaccard(top),
+    top_best_single = mean(vapply(top, function(s) best_single %in% s,
+                                  logical(1)))
+  )
+}
+
+variant_sims <- lapply(sim_seeds, function(s) simulate_spider_data(seed = s))
+
+reference_runs <- lapply(seq_along(sim_seeds), function(i) {
+  sim <- variant_sims[[i]]
+  spider(sim$y, sim$X, p_max = sim_p_max, q = variant_q, m = NULL,
+         seed = sim_seeds[i])
+})
+
+variant_results <- do.call(rbind, lapply(seq_along(sim_seeds), function(i) {
+  do.call(rbind, lapply(variant_gammas, function(g) {
+    run_variant(variant_sims[[i]], g, sim_seeds[i])
+  }))
+}))
+
+reference_aic <- vapply(reference_runs, function(fit) {
+  rashomon_set(fit, delta = 0)$criterion[1]
+}, numeric(1))
+reference_fits <- vapply(reference_runs, function(fit) {
+  nrow(extract_models(fit))
+}, integer(1))
+
+# Best reachable AIC of each data set
+reachable <- pmin(
+  reference_aic,
+  tapply(variant_results$best_aic, variant_results$seed, min)
+)
+variant_results$gap <- variant_results$best_aic -
+  reachable[match(variant_results$seed, sim_seeds)]
+variant_results$found <- variant_results$gap < 1e-8
+```
+
+```{r variant-table}
+variant_summary <- aggregate(
+  cbind(time, gap, found, rs_size, full_recovery, rs_jaccard, top_jaccard,
+        top_best_single) ~ gamma,
+  data = variant_results,
+  FUN = function(x) mean(x, na.rm = TRUE),
+  na.action = na.pass
+)
+# "75" when every run used the same number of fits, else "min to max"
+fits_text <- function(x) {
+  if (min(x) == max(x)) as.character(min(x)) else paste(range(x), collapse = " to ")
+}
+
+variant_rows <- list(
+  "Models fitted per run" =
+    tapply(variant_results$fits, variant_results$gamma, fits_text),
+  "Time per run (ms)" = fmt(1000 * variant_summary$time, 0),
+  "Reached best reachable AIC (of 20)" =
+    fmt(20 * variant_summary$found, 0),
+  "Mean gap to best reachable AIC" = fmt(variant_summary$gap, 2),
+  "Rashomon set size" = fmt(variant_summary$rs_size, 2),
+  "Rashomon models with all 3 blocks" =
+    as_pct(variant_summary$full_recovery),
+  "Mean Jaccard distance, Rashomon models" =
+    fmt(variant_summary$rs_jaccard, 3),
+  "Mean Jaccard distance, evaluated 4-predictor models" =
+    fmt(variant_summary$top_jaccard, 3),
+  "Evaluated 4-predictor models containing the best singleton" =
+    as_pct(variant_summary$top_best_single)
+)
+
+variant_table <- do.call(rbind, variant_rows)
+colnames(variant_table) <- c("Baseline (gamma = 0)",
+                             paste("gamma =", variant_gammas[-1]))
+
+knitr::kable(
+  variant_table,
+  align = "r",
+  caption = paste("Equal budget: q = 0.5, m = 20, p_max = 4,",
+                  "20 data sets, same seeds for every method")
+)
+```
+
+```{r variant-counts, include = FALSE}
+found_count <- setNames(round(20 * variant_summary$found),
+                        variant_summary$gamma)
+v <- function(gamma, metric, digits = 2) {
+  round(variant_summary[variant_summary$gamma == gamma, metric], digits)
+}
+v_pct <- function(gamma, metric) {
+  paste0(round(100 * variant_summary[variant_summary$gamma == gamma,
+                                     metric]), "%")
+}
+```
+
+* **Equal budget.** Every run fitted
+  `r if (min(variant_results$fits) == max(variant_results$fits)) paste("exactly", min(variant_results$fits)) else paste("between", min(variant_results$fits), "and", max(variant_results$fits))`
+  models: 15 singletons plus at most 20 candidates at each of three
+  dimensions.
+  The variant changes which candidates are fitted, not how many. The uncapped
+  reference fitted `r round(mean(reference_fits))` models on average and
+  found the best reachable AIC on
+  `r sum(abs(reference_aic - reachable) < 1e-8)` of 20 data sets.
+* **Best model.** The baseline reached the best reachable AIC on
+  `r found_count[["0"]]` of 20 data sets, against `r found_count[["1"]]`,
+  `r found_count[["3"]]` and `r found_count[["10"]]` for `gamma` = 1, 3 and
+  10.
+* **Rashomon sets.** Larger `gamma` gave larger Rashomon sets
+  (`r v(0, "rs_size")` models for the baseline, `r v(10, "rs_size")` for
+  `gamma = 10`), and every Rashomon model of every method contained all three
+  blocks. A greedier search spends more of its fixed budget near the best
+  model, which is where the near-equivalent models are.
+* **Breadth of exploration.** The price is a narrower search. As `gamma` rose
+  from 0 to 10, the share of evaluated 4-predictor models containing the best
+  singleton rose from `r v_pct(0, "top_best_single")` to
+  `r v_pct(10, "top_best_single")`, and their mean pairwise Jaccard distance
+  fell from `r v(0, "top_jaccard", 3)` to `r v(10, "top_jaccard", 3)`.
+
+Each method draws different random candidates, so a single search seed per
+data set gives a noisy count. As a check added after seeing the table above,
+each method was rerun with four further search seeds (offsets of 1000 to
+4000 added to each data set's seed), keeping the data sets fixed.
+
+```{r variant-seed-check}
+seed_offsets <- c(0, 1000, 2000, 3000, 4000)
+
+seed_check <- sapply(variant_gammas, function(g) {
+  vapply(seed_offsets, function(offset) {
+    sum(vapply(seq_along(sim_seeds), function(i) {
+      sim <- variant_sims[[i]]
+      fit <- spider(sim$y, sim$X, p_max = sim_p_max, q = variant_q,
+                    m = variant_m, seed = sim_seeds[i] + offset, gamma = g)
+      rashomon_set(fit, delta = 0)$criterion[1] <= reachable[i] + 1e-8
+    }, logical(1)))
+  }, integer(1))
+})
+
+dimnames(seed_check) <- list(
+  paste("Seed offset", seed_offsets),
+  colnames(variant_table)
+)
+
+knitr::kable(
+  seed_check,
+  caption = "Data sets (of 20) on which the best reachable AIC was found"
+)
+```
+
+Across the five search seeds the baseline found the best reachable AIC on
+`r min(seed_check[, 1])` to `r max(seed_check[, 1])` data sets and
+`gamma = 1` on `r min(seed_check[, 2])` to `r max(seed_check[, 2])`, so the
+two cannot be told apart: with `gamma = 1` the weights are nearly uniform.
+`gamma = 3` found it on `r min(seed_check[, 3])` to `r max(seed_check[, 3])`
+and `gamma = 10` on `r min(seed_check[, 4])` to `r max(seed_check[, 4])`, so
+stronger weighting reliably finds a better best model under the same budget.
+
+**Interpretation.** On these data the greedy direction is the right one:
+every strong singleton is a true block member, so concentrating the budget on
+the best parents finds the best model more often and evaluates more of the
+near-equivalent models around it. The cost is breadth, since the evaluated
+models increasingly share the same anchor predictor. We expect, but did not
+test, that this trade-off reverses when the best pre-fit scores point the
+wrong way, for example when a strong singleton belongs to no good larger
+model; uniform sampling is then the safer default. The variant also cannot
+repair screening: a block lost because q is too strict (configuration C) is
+missing for every value of `gamma`, since weighting only changes which
+screened candidates are sampled.
+
 ## Implementation Bug and Correction
 
 ### Graphical Argument Conflicts
