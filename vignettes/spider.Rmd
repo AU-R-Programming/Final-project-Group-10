@@ -758,3 +758,201 @@ The evaluated models exhibited substantial structural diversity, with a mean pai
 Unlike the simulation study, the College analysis did not identify multiple near-optimal models under the specified search settings and AIC tolerance. This does not establish that alternative near-optimal models are absent from the complete model space, because SPIDER evaluates only a subset of possible predictor combinations.
 
 These results illustrate the distinction between diversity among evaluated models and diversity among near-optimal models. Held-out test performance was used exclusively for final predictive evaluation rather than model selection or parameter tuning.
+
+
+## Rank-Weighted SPIDER Variant
+
+### Modified Sampling Rule
+
+The rank-weighted variant modifies candidate sampling
+while preserving the baseline screening, candidate
+generation, evaluation, and retention procedures.
+
+Each unique candidate receives the lowest criterion value
+among its retained parents as a preliminary score.
+Candidates are ranked using average ranks for ties.
+
+When the candidate pool exceeds the cap, sampling is
+performed without replacement using weights proportional to
+
+$$
+w_i \propto \frac{1}{r_i^\gamma},
+$$
+
+where $r_i$ is the preliminary criterion rank and
+$\gamma$ controls the strength of preferential sampling.
+
+A gamma value of zero reproduces uniform baseline
+sampling. Larger values favor candidates generated
+from stronger retained parents.
+
+Rank-based weighting reduces sensitivity to extreme
+criterion differences compared with exponential weighting
+based directly on raw AIC differences. Extremely small
+relative weights are bounded below by 1e-12 for numerical
+stability.
+
+The use of previously evaluated parent scores avoids
+additional regression evaluations before sampling.
+
+The variant is implemented separately as
+`spider_weighted()`. Its returned object preserves all
+baseline components and additionally includes
+`model_weights`, aligned with evaluated model rows,
+and metadata identifying the weighting rule and gamma.
+
+Stored weights represent initial sampling probabilities
+within the complete candidate pool, not marginal
+inclusion probabilities under sampling without replacement.
+
+### Equal-Budget Comparison
+
+The baseline and rank-weighted variant are compared
+using identical simulation data, search settings, and
+three search seeds. The weighted variant uses gamma = 1.
+
+```{r variant-comparison}
+variant_seeds <- c(123, 456, 789)
+
+compare_variant <- function(seed) {
+
+    baseline_time <- system.time({
+
+        baseline <- spider(
+            sim_data$y, sim_data$X,
+            p_max = 4, q = 0.8, m = 40,
+            seed = seed
+        )
+
+    })[["elapsed"]]
+
+    weighted_time <- system.time({
+
+        weighted <- spider_weighted(
+            sim_data$y, sim_data$X,
+            p_max = 4, q = 0.8, m = 40,
+            seed = seed, gamma = 1
+        )
+
+    })[["elapsed"]]
+
+    # Verify equal model-evaluation budgets
+    stopifnot(identical(
+        vapply(baseline$group, nrow, integer(1)),
+        vapply(weighted$group, nrow, integer(1))
+    ))
+
+    runs <- list(
+        Baseline = baseline,
+        Weighted = weighted
+    )
+
+    times <- c(baseline_time, weighted_time)
+
+    do.call(rbind, lapply(seq_along(runs), function(i) {
+
+        models <- extract_models(runs[[i]])
+        rashomon <- rashomon_subset(models, delta = 2)
+
+        data.frame(
+            seed = seed,
+            method = names(runs)[i],
+            elapsed_seconds = times[i],
+            evaluated = nrow(models),
+            retained = sum(models$selected),
+            best_aic = min(models$criterion),
+            evaluated_jaccard = mean_jaccard(
+                models$predictor_set
+            ),
+            rashomon_models = nrow(rashomon),
+            rashomon_jaccard = mean_jaccard(
+                rashomon$predictor_set
+            ),
+            all_blocks_recovered = mean(vapply(
+                rashomon$predictor_set,
+                function(indices) {
+                    all(vapply(
+                        sim_data$signal_blocks,
+                        function(block) {
+                            any(indices %in% block)
+                        },
+                        logical(1)
+                    ))
+                },
+                logical(1)
+            ))
+        )
+    }))
+}
+
+variant_comparison <- do.call(
+    rbind,
+    lapply(variant_seeds, compare_variant)
+)
+
+knitr::kable(
+    variant_comparison,
+    digits = 3,
+    caption = "Equal-budget comparison across search seeds."
+)
+```
+
+### Aggregate Performance
+
+```{r variant-aggregate}
+variant_aggregate <- aggregate(
+    cbind(
+        elapsed_seconds,
+        evaluated,
+        retained,
+        best_aic,
+        evaluated_jaccard,
+        rashomon_models,
+        rashomon_jaccard,
+        all_blocks_recovered
+    ) ~ method,
+    data = variant_comparison,
+    FUN = function(x) {
+        if (all(is.na(x))) NA_real_ else mean(x, na.rm = TRUE)
+    },
+    na.action = na.pass
+)
+
+knitr::kable(
+    variant_aggregate,
+    digits = 3,
+    caption = "Mean performance across three search seeds."
+)
+```
+
+```{r variant-figure, fig.width=7, fig.height=4}
+aic_matrix <- with(
+    variant_comparison,
+    tapply(best_aic, list(method, seed), identity)
+)
+
+barplot(
+    aic_matrix,
+    beside = TRUE,
+    col = c("steelblue", "darkgreen"),
+    ylim = c(0, max(aic_matrix) * 1.2),
+    legend.text = TRUE,
+    args.legend = list(x = "topright", bty = "n"),
+    xlab = "Search Seed",
+    ylab = "Best AIC",
+    main = "Baseline versus Rank-Weighted SPIDER"
+)
+```
+### Interpretation
+
+Both algorithms evaluated 135 models and retained 108 models per search, establishing an equal regression-evaluation budget.
+
+The rank-weighted variant achieved a lower best AIC for seeds 123 and 456 and an equivalent best AIC for seed 789. Across the three seeds, mean best AIC decreased from 900.334 to 898.675.
+
+The weighted variant also identified more Rashomon models, averaging eight compared with 3.33 for the baseline. However, mean pairwise Jaccard distances decreased among both evaluated models and final Rashomon models.
+
+These findings suggest that preferential sampling concentrates exploration around promising regions of the model space. This can improve model quality and identify additional near-optimal models while reducing structural diversity.
+
+Both algorithms recovered all three latent signal blocks in every final Rashomon model. Observed execution times were similar, although the small number of runs and short execution times prevent meaningful conclusions about computational speed.
+
+Overall, rank-weighted sampling demonstrated a favorable trade-off between model quality and computational effort in this simulation. However, these findings are limited to one simulated dataset, three search seeds, and one positive gamma setting. They do not establish universal superiority over uniform sampling.
