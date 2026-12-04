@@ -153,3 +153,298 @@ The package was subsequently installed locally using `devtools::install()` and s
 
 These results represent validation of the baseline package and its associated methods before the remaining empirical analyses and variant development.
 
+
+## Simulation Study
+
+### Data-Generating Mechanism
+
+The simulation contains 250 observations and 15 Gaussian
+predictors. Three independent standard normal latent variables
+generate three blocks of four correlated predictors each.
+
+Each observed signal predictor is constructed as
+
+$$
+X_{bj}=\sqrt{0.98}Z_b+\sqrt{0.02}\epsilon_{bj},
+$$
+
+where the predictor-specific errors are independent standard
+normal variables.
+
+The response is generated as
+
+$$
+y=1.5Z_1-1.5Z_2+1.5Z_3+\eta,
+$$
+
+where the independent response error has standard deviation 1.5.
+
+Predictors X1-X4, X5-X8, and X9-X12 represent the three
+latent signal blocks. Predictors X13-X15 are independent noise
+variables. Predictors within each signal block are approximately
+interchangeable.
+
+```{r simulation-data, fig.width=7, fig.height=6}
+library(spider)
+
+sim_data <- simulate_spider_data(n = 250, seed = 2026)
+
+heatmap(
+    cor(sim_data$X),
+    Rowv = NA,
+    Colv = NA,
+    scale = "none",
+    symm = TRUE,
+    col = colorRampPalette(
+        c("steelblue", "white", "firebrick")
+    )(100),
+    breaks = seq(-1, 1, length.out = 101),
+    main = "Simulated Predictor Correlations"
+)
+```
+
+### Search Configurations
+
+Three configurations are compared to evaluate the combined
+effect of increasing the retention quantile and candidate cap.
+The dataset, maximum model dimension, criterion, and search
+seed remain constant.
+
+```{r simulation-search}
+sim_settings <- data.frame(
+    configuration = c("Narrow", "Moderate", "Broad"),
+    q = c(0.4, 0.8, 1),
+    m = c(15, 40, 100)
+)
+
+sim_runs <- lapply(seq_len(nrow(sim_settings)), function(i) {
+
+    elapsed <- system.time({
+
+        result <- spider(
+            y = sim_data$y,
+            X = sim_data$X,
+            p_max = 4,
+            q = sim_settings$q[i],
+            m = sim_settings$m[i],
+            seed = 123
+        )
+
+    })[["elapsed"]]
+
+    list(
+        result = result,
+        elapsed = elapsed,
+        models = extract_models(result)
+    )
+})
+
+names(sim_runs) <- sim_settings$configuration
+```
+
+### Model Diversity and Rashomon Subsets
+
+Jaccard distance quantifies structural differences between
+predictor subsets:
+
+$$
+D(A,B)=1-\frac{|A\cap B|}{|A\cup B|}.
+$$
+
+A distance of zero indicates identical predictor sets, whereas
+a distance of one indicates no shared predictors.
+
+The Rashomon subset is defined using a global AIC tolerance of
+2 relative to the best finite AIC among all evaluated models
+within each search, across all model dimensions.
+
+```{r simulation-helpers}
+jaccard_distance <- function(a, b) {
+    1 - length(intersect(a, b)) / length(union(a, b))
+}
+
+mean_jaccard <- function(sets) {
+
+    if (length(sets) < 2L) {
+        return(NA_real_)
+    }
+
+    distances <- combn(
+        seq_along(sets),
+        2,
+        FUN = function(pair) {
+            jaccard_distance(
+                sets[[pair[1]]],
+                sets[[pair[2]]]
+            )
+        }
+    )
+
+    mean(distances)
+}
+
+rashomon_subset <- function(models, delta = 2) {
+
+    finite_models <- models[
+        is.finite(models$criterion), , drop = FALSE
+    ]
+
+    if (nrow(finite_models) == 0L) {
+        return(finite_models)
+    }
+
+    finite_models$delta_aic <-
+        finite_models$criterion - min(finite_models$criterion)
+
+    finite_models[
+        finite_models$delta_aic <= delta, , drop = FALSE
+    ]
+}
+
+sim_rashomon <- lapply(
+    sim_runs,
+    function(run) rashomon_subset(run$models)
+)
+```
+
+### Search Performance
+
+```{r simulation-performance}
+sim_comparison <- do.call(
+    rbind,
+    lapply(names(sim_runs), function(setting) {
+
+        run <- sim_runs[[setting]]
+        models <- run$models
+
+        retained <- models[
+            models$selected, , drop = FALSE
+        ]
+
+        rashomon <- sim_rashomon[[setting]]
+
+        data.frame(
+            configuration = setting,
+            elapsed_seconds = run$elapsed,
+            evaluated = nrow(models),
+            retained = nrow(retained),
+            best_aic = min(models$criterion),
+            rashomon_models = nrow(rashomon),
+            evaluated_jaccard = mean_jaccard(
+                models$predictor_set
+            ),
+            retained_jaccard = mean_jaccard(
+                retained$predictor_set
+            ),
+            rashomon_jaccard = mean_jaccard(
+                rashomon$predictor_set
+            )
+        )
+    })
+)
+
+knitr::kable(
+    sim_comparison,
+    digits = 3,
+    caption = "Comparison of simulation search configurations."
+)
+```
+
+### Model-Size Distribution
+
+```{r simulation-model-sizes}
+sim_sizes <- do.call(
+    rbind,
+    lapply(names(sim_runs), function(setting) {
+
+        counts <- summary(sim_runs[[setting]]$result)
+
+        data.frame(
+            configuration = setting,
+            dimension = counts$dimension,
+            evaluated = counts$evaluated,
+            retained = counts$retained,
+            rashomon = tabulate(
+                sim_rashomon[[setting]]$dimension,
+                nbins = 4
+            )
+        )
+    })
+)
+
+knitr::kable(
+    sim_sizes,
+    caption = "Model counts by dimension and search configuration."
+)
+```
+
+### Signal Block Recovery
+
+Recovery is assessed at the latent signal-block level rather
+than by requiring one exact predictor subset. A signal block
+is recovered when a model contains at least one predictor
+belonging to that block.
+
+```{r simulation-signal-recovery}
+sim_recovery <- do.call(
+    rbind,
+    lapply(names(sim_rashomon), function(setting) {
+
+        models <- sim_rashomon[[setting]]
+        sets <- models$predictor_set
+
+        coverage <- vapply(
+            sets,
+            function(indices) {
+
+                vapply(
+                    sim_data$signal_blocks,
+                    function(block) {
+                        any(indices %in% block)
+                    },
+                    logical(1)
+                )
+            },
+            logical(3)
+        )
+
+        data.frame(
+            configuration = setting,
+            rashomon_models = nrow(models),
+            block_1_recovery = mean(coverage[1, ]),
+            block_2_recovery = mean(coverage[2, ]),
+            block_3_recovery = mean(coverage[3, ]),
+            all_blocks_recovered = mean(
+                colSums(coverage) == 3
+            ),
+            noise_inclusion = mean(vapply(
+                sets,
+                function(indices) {
+                    any(indices %in% sim_data$noise_indices)
+                },
+                logical(1)
+            ))
+        )
+    })
+)
+
+knitr::kable(
+    sim_recovery,
+    digits = 3,
+    caption = "Signal block recovery among Rashomon models."
+)
+```
+
+### Interpretation
+
+Broader exploration increased the number of evaluated models from 54 to 135 and 315 across the narrow, moderate, and broad configurations, respectively. The best observed AIC improved from 1032.52 to 903.18 and 902.39.
+
+The narrow configuration failed to recover the first latent signal block in any of its 13 Rashomon models. This demonstrates how restrictive predictor screening and candidate sampling can limit the quality of the resulting model collection.
+
+In contrast, every Rashomon model identified by the moderate and broad configurations recovered all three latent signal blocks. The moderate configuration achieved a best AIC within one unit of the broad configuration while evaluating substantially fewer models. However, one of the six broad-search Rashomon models included an independent noise predictor.
+
+Structural diversity was evident across all configurations. For example, the moderate search identified models containing X4, X6, and X11 as well as X3, X5, and X11. These models use different observed predictors to represent the same underlying latent signals.
+
+The narrow configuration produced the largest Rashomon subset, despite substantially worse overall AIC values. This illustrates that the number of near-optimal models should not be interpreted independently of the reference criterion value. Each Rashomon subset was defined relative to the best model found within its respective search.
+
+These findings demonstrate the trade-off between computational effort, model quality, and structural diversity. However, the results represent one simulated dataset and selected search seeds. They do not establish that SPIDER identifies every near-optimal model or that the moderate configuration is universally preferable.
