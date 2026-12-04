@@ -53,19 +53,18 @@
 #' dimension that it extends by one predictor.
 #'
 #' The `K` available candidates are ranked by this score (rank 1 is
-#' best; tied scores share their average rank). Ranks are rescaled to
-#' `u = (rank - 1) / (K - 1)`, which lies between 0 and 1, and `m`
-#' candidates are drawn without replacement with weights proportional
-#' to `exp(-gamma * u)`. Draws are sequential, so each draw is
+#' best; tied scores share their average rank), and `m` candidates
+#' are drawn without replacement with weights proportional to
+#' `1 / rank^gamma`. Draws are sequential, so each draw is
 #' proportional to the weights of the candidates not yet drawn.
 #'
 #' `gamma = 0` gives equal weights. Increasing `gamma` moves sampling
 #' toward the children of the best parents and approaches a greedy
-#' search: the best-ranked candidate is at most `exp(gamma)` times as
-#' likely as the worst to be drawn first (exactly `exp(gamma)` when
-#' neither is tied). Because the weights use ranks
-#' rather than raw criterion values, they do not depend on the scale
-#' of the criterion.
+#' search: the best-ranked candidate is at most `K^gamma` times as
+#' likely as the worst to be drawn first (exactly `K^gamma` when
+#' neither is tied). Because the weights use ranks rather than raw
+#' criterion values, they do not depend on the scale of the
+#' criterion.
 #'
 #' With `gamma = 0` the baseline sampler is used, so the results are
 #' identical to baseline SPIDER for the same seed. Dimensions with at
@@ -664,9 +663,8 @@ candidate_parent_scores <- function(candidates, parents, parent_scores) {
 }
 
 # Internal function converting pre-fit scores into sampling
-# probabilities. Smaller scores rank first and ties share their
-# average rank. Ranks are rescaled to [0, 1] so that gamma has the
-# same meaning whatever the number of candidates.
+# probabilities proportional to 1 / rank^gamma. Smaller scores rank
+# first and ties share their average rank.
 rank_weights <- function(scores, gamma) {
 
   n_scores <- length(scores)
@@ -677,12 +675,11 @@ rank_weights <- function(scores, gamma) {
 
   ranks <- rank(scores, ties.method = "average")
 
-  scaled_ranks <- (ranks - 1) / (n_scores - 1)
-
-  # Shift so the best weight is 1, and keep every weight positive
-  # so very large gamma values cannot underflow to zero
+  # Work on the log scale relative to the best rank, so the best
+  # weight is 1, and keep every weight positive so very large gamma
+  # values cannot underflow to zero
   weights <- pmax(
-    exp(-gamma * (scaled_ranks - min(scaled_ranks))),
+    exp(-gamma * (log(ranks) - log(min(ranks)))),
     .Machine$double.xmin
   )
 

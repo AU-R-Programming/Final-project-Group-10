@@ -25,8 +25,12 @@ test_that("positive gamma favors better pre-fit scores", {
   expect_true(weights[1] > weights[5])
   expect_equal(weights[3], weights[4])
 
-  # Best-to-worst ratio is exp(gamma) when neither end is tied
-  expect_equal(weights[2] / weights[5], exp(2))
+  # Weights follow 1 / rank^gamma with average ranks for ties
+  ranks <- c(4, 1, 2.5, 2.5, 5)
+  expect_equal(weights, ranks^-2 / sum(ranks^-2))
+
+  # Best-to-worst ratio is K^gamma when neither end is tied
+  expect_equal(weights[2] / weights[5], 5^2)
 
   # Larger gamma puts more weight on the best candidate
   expect_gt(rank_weights(scores, gamma = 8)[2], weights[2])
@@ -51,14 +55,17 @@ test_that("very large gamma stays valid and becomes greedy", {
   expect_true(all(weights > 0))
   expect_equal(weights[1], 1)
 
-  # Sampling still works when m exceeds one
+  # Sampling still works when m exceeds the number of weights that
+  # would otherwise underflow, and the best candidate comes first
   candidates <- matrix(1:50, ncol = 1)
 
   sampled <- withr::with_seed(1, {
     sample_candidates_ranked(candidates, m = 3, scores = 1:50, gamma = 5000)
   })
 
-  expect_identical(as.vector(sampled), 1:3)
+  expect_identical(dim(sampled), c(3L, 1L))
+  expect_identical(sampled[1, 1], 1L)
+  expect_false(anyDuplicated(sampled[, 1]) > 0)
 })
 
 

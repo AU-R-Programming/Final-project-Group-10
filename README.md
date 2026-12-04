@@ -18,8 +18,6 @@ remotes::install_github(
 )
 ```
 
-The repository is private during development and requires authorized GitHub access.
-
 ## Example
 
 ```r
@@ -43,6 +41,20 @@ result$group
 result$criteria
 result$selected_group
 ```
+## Additional Functionality
+
+The package also provides:
+
+- `print()` and `summary()` methods for SPIDER search objects.
+- `plot()` for criterion distributions and model counts.
+- `extract_models()` for tidy model extraction.
+- `simulate_spider_data()` for reproducible correlated Gaussian data.
+- `rashomon_set()` for the models within a stated Delta AIC of the best.
+- `jaccard_distance()` for comparing the predictor sets of models.
+- `spider(..., gamma = )` for rank-weighted candidate sampling; the default
+  `gamma = 0` is the unchanged baseline.
+
+The package vignette demonstrates the simulation study, real-data analysis, and comparison of baseline and rank-weighted SPIDER.
 
 ## Authors
 

@@ -96,19 +96,18 @@ smallest criterion among the retained models of the previous
 dimension that it extends by one predictor.
 
 The \code{K} available candidates are ranked by this score (rank 1 is
-best; tied scores share their average rank). Ranks are rescaled to
-\code{u = (rank - 1) / (K - 1)}, which lies between 0 and 1, and \code{m}
-candidates are drawn without replacement with weights proportional
-to \code{exp(-gamma * u)}. Draws are sequential, so each draw is
+best; tied scores share their average rank), and \code{m} candidates
+are drawn without replacement with weights proportional to
+\code{1 / rank^gamma}. Draws are sequential, so each draw is
 proportional to the weights of the candidates not yet drawn.
 
 \code{gamma = 0} gives equal weights. Increasing \code{gamma} moves sampling
 toward the children of the best parents and approaches a greedy
-search: the best-ranked candidate is at most \code{exp(gamma)} times as
-likely as the worst to be drawn first (exactly \code{exp(gamma)} when
-neither is tied). Because the weights use ranks
-rather than raw criterion values, they do not depend on the scale
-of the criterion.
+search: the best-ranked candidate is at most \code{K^gamma} times as
+likely as the worst to be drawn first (exactly \code{K^gamma} when
+neither is tied). Because the weights use ranks rather than raw
+criterion values, they do not depend on the scale of the
+criterion.
 
 With \code{gamma = 0} the baseline sampler is used, so the results are
 identical to baseline SPIDER for the same seed. Dimensions with at

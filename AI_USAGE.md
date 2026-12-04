@@ -77,9 +77,14 @@ All testing and package validation commands were executed locally by the group.
 | Reproducibility | 27 |
 | Edge cases | 91 |
 | Methods and helpers | 56 |
-| **Total** | **281** |
+| Simulated data generator | 59 |
+| Rashomon set and Jaccard distance | 53 |
+| Rank-weighted variant | 159 |
+| Saved baseline snapshot | 1 |
+| **Total** | **553** |
 
-The complete baseline test suite passed with zero failures, warnings, or skipped tests.
+The complete test suite passed with zero failures, warnings, or skipped tests. 
+Simulation, College analysis, and equal-budget variant comparisons were executed locally and interpreted using the observed results.
 
 ### Package Validation
 

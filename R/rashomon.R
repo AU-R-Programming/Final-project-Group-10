@@ -144,28 +144,39 @@ jaccard_distance <- function(x, y = NULL) {
     )
   }
 
-  n_sets <- length(sets)
+  lapply(sets, check_predictor_set)
+
+  # All nonempty sets must use positions, or all must use names
+  nonempty <- lengths(sets) > 0L
+  if (length(unique(vapply(sets[nonempty], is.character, logical(1)))) > 1L) {
+    stop("Both predictor sets must use positions or both must use names.")
+  }
+
+  sets <- lapply(sets, unique)
+  universe <- unique(unlist(sets, use.names = FALSE))
+
+  # Incidence matrix: one row per model, one column per predictor
+  incidence <- matrix(
+    0,
+    nrow = length(sets),
+    ncol = length(universe)
+  )
+  incidence[cbind(
+    rep(seq_along(sets), lengths(sets)),
+    match(unlist(sets, use.names = FALSE), universe)
+  )] <- 1
+
+  # Intersections from the cross product; unions from the set sizes
+  intersections <- tcrossprod(incidence)
+  sizes <- lengths(sets)
+  unions <- outer(sizes, sizes, "+") - intersections
 
   distances <- matrix(
-    0,
-    nrow = n_sets,
-    ncol = n_sets,
+    ifelse(unions == 0, 0, 1 - intersections / unions),
+    nrow = length(sets),
+    ncol = length(sets),
     dimnames = list(names(sets), names(sets))
   )
-
-  # Fill the upper triangle and mirror it
-  for (i in seq_len(n_sets)) {
-
-    check_predictor_set(sets[[i]])
-
-    j <- i + 1L
-
-    while (j <= n_sets) {
-      distances[i, j] <- jaccard_pair(sets[[i]], sets[[j]])
-      distances[j, i] <- distances[i, j]
-      j <- j + 1L
-    }
-  }
 
   distances
 }

@@ -157,6 +157,33 @@ test_that("distance matrices are symmetric and match pairwise values", {
 })
 
 
+test_that("every matrix entry equals the pairwise distance", {
+
+  # Random sets including empty sets and repeated positions
+  sets <- withr::with_seed(1, {
+    lapply(1:30, function(i) sample(1:10, sample(0:5, 1), replace = TRUE))
+  })
+
+  pairwise <- outer(
+    seq_along(sets),
+    seq_along(sets),
+    Vectorize(function(i, j) jaccard_distance(sets[[i]], sets[[j]]))
+  )
+
+  expect_equal(unname(jaccard_distance(sets)), pairwise)
+
+  # Names work the same way, and mixed types are refused
+  named <- list(c("x", "y"), c("y", "z"), character(0))
+  expect_equal(jaccard_distance(named)[1, 2], 2 / 3)
+  expect_equal(jaccard_distance(named)[3, 3], 0)
+
+  expect_error(
+    jaccard_distance(list(c(1, 2), c("a", "b"))),
+    "positions or both must use names"
+  )
+})
+
+
 test_that("distance matrices accept Rashomon sets", {
 
   rs <- rashomon_set(rashomon_test_fit(), delta = 10)

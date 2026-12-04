@@ -18,6 +18,43 @@ knitr::opts_chunk$set(
 library(spider)
 ```
 
+## Package Installation
+
+The package repository is available at:
+
+https://github.com/AU-R-Programming/Final-project-Group-10
+
+Install the package from GitHub using:
+
+```r
+remotes::install_github(
+    "AU-R-Programming/Final-project-Group-10"
+)
+```
+
+## Minimal Baseline Example
+
+```{r baseline-example}
+library(spider)
+
+set.seed(123)
+
+X_example <- matrix(rnorm(100), nrow = 20, ncol = 5)
+y_example <- rnorm(20)
+
+example_result <- spider(
+    y_example, X_example,
+    p_max = 3, q = 0.5, m = 10,
+    seed = 123
+)
+
+print(example_result)
+
+summary(example_result)
+
+extract_models(example_result)
+```
+
 ## Simulation Study
 
 This section studies SPIDER on data where the right answer is known and is
@@ -413,6 +450,395 @@ strict can produce a large but misleading set.
 and Multimodel Inference: A Practical Information-Theoretic Approach* (2nd
 ed.). Springer.
 
+## Real-Data Analysis: College Dataset
+
+This section applies SPIDER to the `College` data from `ISLR2`, with
+out-of-state tuition (`Outstate`) as the response. As in the simulation, four
+kinds of model are kept apart: **evaluated**, **retained**, the **Rashomon
+set** (within a stated Delta AIC of the best evaluated model), and **stable**
+models (Rashomon models that keep reappearing when the training data are
+resampled).
+
+### Data Preparation
+
+Observations with missing values would be removed before splitting; the
+check below shows there are none. `Private` is the only factor. It is coded
+0/1 by treatment coding (`No` = 0, `Yes` = 1), giving the column
+`PrivateYes`; every other predictor is already numeric. The data are split
+80/20 into training and test sets with seed 2026. Model selection uses the
+training data only, and the test set is used once, for the final evaluation.
+
+```{r college-preparation}
+college_data <- ISLR2::College
+
+n_original <- nrow(college_data)
+n_missing <- sum(!complete.cases(college_data))
+
+college_data <- college_data[complete.cases(college_data), , drop = FALSE]
+
+college_data$Private <- factor(college_data$Private, levels = c("No", "Yes"))
+
+# Reproducible training/test split
+train_indices <- withr::with_seed(2026, {
+  sample.int(nrow(college_data), size = floor(0.8 * nrow(college_data)))
+})
+
+college_train <- college_data[train_indices, , drop = FALSE]
+college_test <- college_data[-train_indices, , drop = FALSE]
+
+# Matching numeric design matrices; Private becomes PrivateYes (0/1)
+make_college_matrix <- function(dat) {
+  model.matrix(
+    Outstate ~ .,
+    data = dat,
+    contrasts.arg = list(Private = contr.treatment(c("No", "Yes")))
+  )[, -1, drop = FALSE]
+}
+
+X_train <- make_college_matrix(college_train)
+X_test <- make_college_matrix(college_test)
+stopifnot("PrivateYes" %in% colnames(X_train))
+
+y_train <- college_train$Outstate
+y_test <- college_test$Outstate
+
+stopifnot(
+  identical(colnames(X_train), colnames(X_test)),
+  all(is.finite(X_train)),
+  all(is.finite(X_test))
+)
+
+knitr::kable(
+  data.frame(
+    Observations = n_original,
+    `With missing values` = n_missing,
+    Training = nrow(X_train),
+    Test = nrow(X_test),
+    Predictors = ncol(X_train),
+    check.names = FALSE
+  ),
+  caption = "College data after preparation"
+)
+```
+
+### Training-Data Model Search
+
+The search uses q = 0.8, m = 100, seed 123 and `p_max = 12`. An initial run
+with `p_max = 6` put the best model at that depth limit while the best
+training AIC was still falling, and its Delta AIC <= 4 Rashomon set held a
+single model. `p_max` was therefore raised to 12, where the best AIC per
+dimension levels off. This decision used the training AIC only; the test set
+played no part in choosing any setting.
+
+```{r college-search}
+college_result <- spider(
+  y = y_train,
+  X = X_train,
+  p_max = 12,
+  q = 0.8,
+  m = 100,
+  seed = 123
+)
+
+college_summary <- summary(college_result)
+
+knitr::kable(
+  college_summary[, c("dimension", "evaluated", "retained",
+                      "best_criterion", "threshold")],
+  digits = 1,
+  col.names = c("Dimension", "Evaluated", "Retained", "Best AIC",
+                "Retention threshold"),
+  caption = "Evaluated and retained models by dimension (training data)"
+)
+```
+
+```{r college-criterion, fig.width = 7, fig.height = 4, fig.alt = "Box plots of training AIC for the evaluated models at each dimension from 1 to 12. AIC falls as predictors are added, with each step smaller than the last; by 10 to 12 predictors the boxes are nearly level."}
+plot(
+  college_result,
+  type = "criterion",
+  main = "Training AIC of evaluated models by dimension",
+  ylab = "AIC"
+)
+```
+
+### The Final Rashomon Set
+
+The final Rashomon set uses the same tolerance as the simulation study,
+Delta AIC <= 4, applied to all evaluated models of every dimension.
+
+```{r college-rashomon}
+college_delta <- 4
+
+college_rashomon <- rashomon_set(college_result, delta = college_delta)
+
+knitr::kable(
+  table(Dimension = college_rashomon$dimension),
+  col.names = c("Dimension", "Rashomon models"),
+  caption = "Size of the final Rashomon models"
+)
+```
+
+The set contains `r nrow(college_rashomon)` models, of which
+`r sum(college_rashomon$delta <= 2)` lie within 2 AIC units of the best.
+
+### Test-Set Evaluation
+
+Each final model is refitted by least squares on the complete training set
+and used to predict the held-out test set. Performance is measured by
+root mean squared error, `RMSE = sqrt(mean((y_test - prediction)^2))`.
+
+```{r college-test-performance}
+college_rashomon$test_rmse <- vapply(
+  college_rashomon$predictor_set,
+  function(indices) {
+    train_design <- cbind(Intercept = 1, X_train[, indices, drop = FALSE])
+    test_design <- cbind(Intercept = 1, X_test[, indices, drop = FALSE])
+
+    fit <- lm.fit(x = train_design, y = y_train)
+    stopifnot(fit$rank == ncol(train_design))
+
+    predictions <- drop(test_design %*% fit$coefficients)
+    sqrt(mean((y_test - predictions)^2))
+  },
+  numeric(1)
+)
+
+# Composition: Jaccard distance of every final model to the best one
+college_distances <- jaccard_distance(college_rashomon)
+college_rashomon$jaccard_to_best <- college_distances[, 1]
+
+knitr::kable(
+  college_rashomon[, c("dimension", "predictor_names", "criterion", "delta",
+                       "test_rmse", "jaccard_to_best")],
+  digits = c(0, 0, 1, 2, 1, 2),
+  row.names = FALSE,
+  col.names = c("Size", "Predictors", "Training AIC", "Delta AIC",
+                "Test RMSE", "Jaccard to best"),
+  caption = "Final Rashomon models: training fit and held-out test RMSE"
+)
+```
+
+```{r college-rmse-plot, fig.width = 7, fig.height = 4.2, fig.alt = "Scatter plot of test RMSE against training Delta AIC for the final Rashomon models, colored by model size. All points lie in a narrow RMSE band, with no clear trend."}
+size_levels <- sort(unique(college_rashomon$dimension))
+size_colors <- c("#84b9f3", "#338ced", "#1b64be", "#0e3d7e")
+size_colors <- tail(size_colors, length(size_levels))
+point_colors <- size_colors[match(college_rashomon$dimension, size_levels)]
+
+par(mar = c(4.5, 4.5, 3, 1), las = 1,
+    col.axis = "#666666", col.lab = "#666666", fg = "#c2c2c2")
+
+plot(college_rashomon$delta, college_rashomon$test_rmse,
+     type = "n", axes = FALSE,
+     xlab = "Training Delta AIC", ylab = "Test RMSE (US dollars)",
+     main = "Final models: training fit against test error",
+     font.main = 1, cex.main = 0.95)
+grid(nx = NA, ny = NULL, col = "#e7e7e7", lty = 1)
+axis(1, lwd = 0)
+axis(2, lwd = 0)
+points(college_rashomon$delta, college_rashomon$test_rmse,
+       pch = 21, bg = point_colors, col = "white", cex = 1.6, lwd = 1)
+abline(h = college_rashomon$test_rmse[1], col = "#666666", lty = 3)
+text(par("usr")[2], college_rashomon$test_rmse[1],
+     "best-AIC model", adj = c(1, -0.6), cex = 0.75, col = "#666666")
+legend("topleft", legend = paste(size_levels, "predictors"),
+       pt.bg = size_colors, pch = 21, col = "white", pt.cex = 1.4,
+       bty = "n", text.col = "#191919", cex = 0.85)
+```
+
+Test RMSE ranged from `r round(min(college_rashomon$test_rmse))` to
+`r round(max(college_rashomon$test_rmse))` dollars across the final models, a
+spread of
+`r round(100 * diff(range(college_rashomon$test_rmse)) / min(college_rashomon$test_rmse), 1)`%.
+The best-AIC model scored `r round(college_rashomon$test_rmse[1])`, and the
+correlation between training Delta AIC and test RMSE was
+`r round(cor(college_rashomon$delta, college_rashomon$test_rmse), 2)`.
+
+### Predictor Inclusion and Model Composition
+
+```{r college-inclusion, fig.width = 7, fig.height = 5, fig.alt = "Horizontal bar chart of the share of final Rashomon models that include each predictor. Six predictors appear in every model; Apps, Accept and Books appear in none."}
+mean_jaccard <- function(sets) {
+  if (length(sets) < 2) {
+    return(NA_real_)
+  }
+  d <- jaccard_distance(sets)
+  mean(d[upper.tri(d)])
+}
+
+inclusion_share <- tabulate(
+  unlist(college_rashomon$predictor_set),
+  nbins = ncol(X_train)
+) / nrow(college_rashomon)
+
+college_inclusion <- data.frame(
+  predictor = colnames(X_train),
+  models = round(inclusion_share * nrow(college_rashomon)),
+  share = inclusion_share
+)
+college_inclusion <- college_inclusion[order(-college_inclusion$share), ]
+
+par(mar = c(4.5, 7, 3, 1), las = 1,
+    col.axis = "#666666", col.lab = "#666666", fg = "#c2c2c2")
+barplot(rev(college_inclusion$share), names.arg = rev(college_inclusion$predictor),
+        horiz = TRUE, xlim = c(0, 1), col = "#257de0", border = "white",
+        axes = FALSE, cex.names = 0.8,
+        xlab = "Share of final Rashomon models",
+        main = "Predictor inclusion in the final Rashomon set",
+        font.main = 1, cex.main = 0.95)
+axis(1, at = seq(0, 1, 0.25), lwd = 0)
+
+knitr::kable(
+  college_inclusion,
+  digits = 2,
+  row.names = FALSE,
+  col.names = c("Predictor", "Models including it", "Share of models"),
+  caption = paste("Predictor frequency in the", nrow(college_rashomon),
+                  "final Rashomon models")
+)
+
+knitr::kable(
+  data.frame(
+    Models = c("Evaluated", "Retained", "Rashomon"),
+    Count = c(sum(college_summary$evaluated), sum(college_summary$retained),
+              nrow(college_rashomon)),
+    `Mean pairwise Jaccard distance` = c(
+      mean_jaccard(extract_models(college_result)$predictor_set),
+      mean_jaccard(extract_models(college_result)$predictor_set[
+        extract_models(college_result)$selected]),
+      mean_jaccard(college_rashomon$predictor_set)
+    ),
+    check.names = FALSE
+  ),
+  digits = 3,
+  caption = "Structural diversity of each model set"
+)
+```
+
+Several of the predictors that move in and out of the final models measure
+nearly the same thing, much like the interchangeable blocks of the
+simulation:
+
+```{r college-correlated-pairs}
+pairs_to_check <- rbind(
+  c("F.Undergrad", "Enroll"),
+  c("Top10perc", "Top25perc"),
+  c("PhD", "Terminal")
+)
+
+knitr::kable(
+  data.frame(
+    Pair = paste(pairs_to_check[, 1], "and", pairs_to_check[, 2]),
+    Correlation = apply(pairs_to_check, 1, function(pair) {
+      cor(X_train[, pair[1]], X_train[, pair[2]])
+    })
+  ),
+  digits = 2,
+  caption = "Training-set correlations of interchangeable predictor pairs"
+)
+```
+
+### Stability Under Resampling
+
+A model in the Rashomon set is a product of one search on one training
+sample. To see which of those models are **stable**, the complete search,
+including screening, retention and the Rashomon filter, is repeated on 10
+bootstrap resamples of the training data (seeds 7001 to 7010). The search must
+be repeated inside each resample: refitting only the original final models
+would hold the screening pool and the retained parents fixed and would hide
+the variability that comes from the search itself. A final model is called
+stable when it reappears in the Rashomon set of at least half of the
+resamples.
+
+```{r college-stability}
+n_boot <- 10
+
+boot_rashomon <- lapply(seq_len(n_boot), function(b) {
+  idx <- withr::with_seed(7000 + b, {
+    sample.int(nrow(X_train), replace = TRUE)
+  })
+
+  X_boot <- X_train[idx, , drop = FALSE]
+  rownames(X_boot) <- NULL  # duplicated row names slow every fit
+
+  boot_fit <- spider(y_train[idx], X_boot, p_max = 12, q = 0.8, m = 100,
+                     seed = 7000 + b)
+  rashomon_set(boot_fit, delta = college_delta)
+})
+
+college_rashomon$reappearance <- vapply(
+  college_rashomon$model_key,
+  function(key) {
+    mean(vapply(boot_rashomon, function(r) key %in% r$model_key, logical(1)))
+  },
+  numeric(1)
+)
+
+stable_models <- college_rashomon[college_rashomon$reappearance >= 0.5, ]
+
+predictor_stability <- rowMeans(sapply(boot_rashomon, function(r) {
+  tabulate(unlist(r$predictor_set), nbins = ncol(X_train)) / nrow(r)
+}))
+names(predictor_stability) <- colnames(X_train)
+
+knitr::kable(
+  stable_models[, c("predictor_names", "delta", "test_rmse",
+                    "reappearance")],
+  digits = c(0, 2, 1, 2),
+  row.names = FALSE,
+  col.names = c("Predictors", "Delta AIC", "Test RMSE",
+                "Share of resamples"),
+  caption = "Stable models: final Rashomon models found in at least half of the bootstrap Rashomon sets"
+)
+
+knitr::kable(
+  data.frame(
+    Predictor = names(sort(predictor_stability, decreasing = TRUE)),
+    `Mean inclusion across resamples` = sort(predictor_stability,
+                                             decreasing = TRUE),
+    check.names = FALSE
+  ),
+  digits = 2,
+  row.names = FALSE,
+  caption = "Predictor inclusion in the bootstrap Rashomon sets"
+)
+```
+
+Of the `r nrow(college_rashomon)` final Rashomon models,
+`r nrow(stable_models)` reappeared in at least half of the resamples and
+`r sum(college_rashomon$reappearance == 0)` never reappeared. The bootstrap
+Rashomon sets themselves ranged from
+`r min(vapply(boot_rashomon, nrow, integer(1)))` to
+`r max(vapply(boot_rashomon, nrow, integer(1)))` models.
+
+### Interpretation
+
+**What the results show.** On the training data, SPIDER found
+`r nrow(college_rashomon)` models with `r min(college_rashomon$dimension)` to
+`r max(college_rashomon$dimension)` predictors within 4 AIC units of the best,
+and on the held-out test set their RMSEs differ by less than
+`r ceiling(100 * diff(range(college_rashomon$test_rmse)) / min(college_rashomon$test_rmse))`%.
+This is the Rashomon effect in this data: structurally different models (mean
+pairwise Jaccard distance
+`r round(mean_jaccard(college_rashomon$predictor_set), 2)`) predict almost
+equally well. The models share a core of
+`r sum(inclusion_share == 1)` predictors that appear in every one of them
+(`r paste(college_inclusion$predictor[college_inclusion$share == 1], collapse = ", ")`)
+and differ in the periphery, where closely related measures such as
+`F.Undergrad` and `Enroll`, or `Top10perc` and `Top25perc`, substitute for one
+another. Training Delta AIC was only weakly related to test RMSE, so the
+ordering within the set does not carry over to new data.
+
+**What they do not show.** The Rashomon set contains only models that SPIDER
+evaluated; with a cap of 100 candidates per dimension, other near-equivalent
+models certainly exist and were not visited, and many of the final models sit
+at the depth limit `p_max = 12`. The test-set comparison uses one split of
+`r nrow(X_test)` colleges, so the small RMSE differences between models are
+not evidence that one model is better. The bootstrap shows that individual
+models are not stable: most final models reappear in only a minority of
+resamples, while the core predictors are included almost every time. The
+stable part of the analysis is therefore the core set of predictors, not any
+single model. Finally, these are predictive associations; they do not say
+which institutional characteristics cause higher tuition.
+
 ## Variant Comparison: Rank-weighted SPIDER
 
 ### The modified sampling rule
@@ -425,14 +851,25 @@ A candidate's own AIC is unknown until it is fitted, so each candidate is
 scored before fitting by its **best parent**: the lowest AIC among the
 retained models of the previous dimension that it extends by one predictor.
 The `K` available candidates are ranked by this pre-fit score (rank 1 is best;
-tied scores share their average rank) and given `u = (rank - 1) / (K - 1)`,
-which runs from 0 for the best to 1 for the worst. The `m` candidates are then
-drawn without replacement with weights proportional to `exp(-gamma * u)`.
+tied scores share their average rank), and the `m` candidates are drawn
+without replacement with weights
+
+```
+w_i proportional to 1 / rank_i^gamma
+```
 
 The default `gamma = 0` uses the baseline sampler, so its results are
 identical to baseline SPIDER. The test suite checks this against a snapshot
 of baseline output saved before the variant was written. The settings of a
-run are stored in `meta$variant`.
+run are stored in `meta$variant`, and `print()` reports when a search used
+rank weighting.
+
+An earlier version of this variant weighted candidates by
+`exp(-gamma * u)`, with `u` the rank rescaled to lie between 0 and 1. It was
+replaced by the `1 / rank^gamma` rule of the project specification, and the
+comparison below was rerun. The `gamma` values compared (0, 0.5, 1 and 2)
+were chosen for the new rule before it was run; the values used for the old
+rule (up to 10) would make the new rule almost completely greedy.
 
 ### How gamma moves sampling from uniform toward greedy
 
@@ -450,10 +887,9 @@ singleton_aic <- singletons$criteria[[1]]
 pool <- t(combn(sort(singletons$id_screening), 2))
 prefit <- pmin(singleton_aic[pool[, 1]], singleton_aic[pool[, 2]])
 
-# The documented rank-weighting rule
+# The documented rank-weighting rule: w proportional to 1 / rank^gamma
 rank_weight <- function(scores, gamma) {
-  u <- (rank(scores, ties.method = "average") - 1) / (length(scores) - 1)
-  w <- exp(-gamma * u)
+  w <- 1 / rank(scores, ties.method = "average")^gamma
   w / sum(w)
 }
 
@@ -465,9 +901,9 @@ softmax_aic <- function(scores) {
 
 schemes <- list(
   "gamma = 0 (baseline)" = rank_weight(prefit, 0),
+  "gamma = 0.5"          = rank_weight(prefit, 0.5),
   "gamma = 1"            = rank_weight(prefit, 1),
-  "gamma = 3"            = rank_weight(prefit, 3),
-  "gamma = 10"           = rank_weight(prefit, 10),
+  "gamma = 2"            = rank_weight(prefit, 2),
   "Softmax of raw AIC"   = softmax_aic(prefit)
 )
 
@@ -495,7 +931,7 @@ knitr::kable(
 )
 ```
 
-```{r variant-weights-plot, fig.width = 6.5, fig.height = 4, fig.alt = "Line chart of the probability that each of 28 candidates is drawn first, with candidates ordered from best to worst pre-fit score. The gamma = 0 line is flat. Lines for gamma = 1, 3 and 10 tilt increasingly toward the best candidates. The dashed softmax line puts all probability on the first seven candidates and zero on the rest."}
+```{r variant-weights-plot, fig.width = 6.5, fig.height = 4, fig.alt = "Line chart of the probability that each of 28 candidates is drawn first, with candidates ordered from best to worst pre-fit score. The gamma = 0 line is flat. Lines for gamma = 0.5, 1 and 2 tilt increasingly toward the best candidates. The dashed softmax line puts all probability on the first seven candidates and zero on the rest."}
 candidate_order <- order(prefit)
 
 scheme_colors <- c("#84b9f3", "#338ced", "#1b64be", "#0e3d7e", "#f47230")
@@ -524,11 +960,13 @@ legend("topright", legend = names(schemes), col = scheme_colors,
 
 `gamma` works on ranks, so its effect depends only on the order of the
 candidates. With `gamma = 0` every candidate has the same weight. As `gamma`
-grows the weights tilt toward candidates with better parents: the best-ranked
-candidate is up to `exp(gamma)` times as likely as the worst (exactly that
-when neither end is tied), which is about 2.7 for `gamma = 1`, 20 for
-`gamma = 3` and 22,000 for `gamma = 10`. The table shows smaller ratios here
-because seven candidates tie for the best score. The effective
+grows the weights tilt toward candidates with better parents: with `K`
+candidates the best-ranked one is up to `K^gamma` times as likely as the worst
+(exactly that when neither end is tied). For the `r nrow(pool)` candidates
+here that bound is `r round(nrow(pool)^0.5, 1)` for `gamma = 0.5`,
+`r nrow(pool)` for `gamma = 1` and `r nrow(pool)^2` for `gamma = 2`; the table
+shows smaller ratios because seven candidates tie for the best score. The
+effective
 number of candidates, `1 / sum(p^2)`, falls from
 `r round(1 / sum(schemes[[1]]^2), 1)` to
 `r round(1 / sum(schemes[[4]]^2), 1)` over that range. Children of the same
@@ -554,35 +992,30 @@ reaches other parents once those children are used up. The collapse also
 depends on the data rather than on a tuning choice: AIC is a sum over
 observations, so its differences grow with the sample size and the same
 softmax becomes greedier as n grows. Ranks avoid both problems, because the
-largest weight ratio is at most `exp(gamma)` whatever the scale of the
-criterion or the sample size.
+largest weight ratio is at most `K^gamma` whatever the scale of the criterion
+or the sample size.
 
 ### Equal-budget comparison
 
-The comparison was fixed before it was run:
+The comparison design was fixed before it was run (the `gamma` grid was
+re-fixed when the weighting rule changed, as described above):
 
 * **Budget.** q = 0.5, m = 20 and `p_max = 4` for every method:
   configuration A of the simulation study, where sampling limits the search.
 * **Data and seeds.** The same 20 simulated data sets, seeds 101 to 120, with
   the same search seed for every method.
-* **Methods.** `gamma` = 0 (the baseline), 1, 3 and 10.
+* **Methods.** `gamma` = 0 (the baseline), 0.5, 1 and 2.
 * **Reference.** An uncapped baseline search (m = `NULL`, same q and
   `p_max`) on each data set. The **best reachable AIC** of a data set is the
   lowest AIC found there by any run, including this reference.
 * **Rashomon set.** Delta AIC <= `r sim_delta`, as before.
 
 ```{r variant-run}
-variant_gammas <- c(0, 1, 3, 10)
+variant_gammas <- c(0, 0.5, 1, 2)
 variant_q <- 0.5
 variant_m <- 20
 
-mean_jaccard <- function(sets) {
-  if (length(sets) < 2) {
-    return(NA_real_)
-  }
-  d <- jaccard_distance(sets)
-  mean(d[upper.tri(d)])
-}
+# mean_jaccard() is defined in the College section above
 
 run_variant <- function(sim, gamma, seed) {
 
@@ -709,19 +1142,20 @@ v_pct <- function(gamma, metric) {
   found the best reachable AIC on
   `r sum(abs(reference_aic - reachable) < 1e-8)` of 20 data sets.
 * **Best model.** The baseline reached the best reachable AIC on
-  `r found_count[["0"]]` of 20 data sets, against `r found_count[["1"]]`,
-  `r found_count[["3"]]` and `r found_count[["10"]]` for `gamma` = 1, 3 and
-  10.
-* **Rashomon sets.** Larger `gamma` gave larger Rashomon sets
-  (`r v(0, "rs_size")` models for the baseline, `r v(10, "rs_size")` for
-  `gamma = 10`), and every Rashomon model of every method contained all three
-  blocks. A greedier search spends more of its fixed budget near the best
-  model, which is where the near-equivalent models are.
+  `r found_count[["0"]]` of 20 data sets, against `r found_count[["0.5"]]`,
+  `r found_count[["1"]]` and `r found_count[["2"]]` for `gamma` = 0.5, 1 and
+  2.
+* **Rashomon sets.** Rank weighting gave larger Rashomon sets
+  (`r v(0, "rs_size")` models on average for the baseline,
+  `r v(2, "rs_size")` for `gamma = 2`), and every Rashomon model of every
+  method contained all three blocks. A greedier search spends more of its
+  fixed budget near the best model, which is where the near-equivalent models
+  are.
 * **Breadth of exploration.** The price is a narrower search. As `gamma` rose
-  from 0 to 10, the share of evaluated 4-predictor models containing the best
+  from 0 to 2, the share of evaluated 4-predictor models containing the best
   singleton rose from `r v_pct(0, "top_best_single")` to
-  `r v_pct(10, "top_best_single")`, and their mean pairwise Jaccard distance
-  fell from `r v(0, "top_jaccard", 3)` to `r v(10, "top_jaccard", 3)`.
+  `r v_pct(2, "top_best_single")`, and their mean pairwise Jaccard distance
+  fell from `r v(0, "top_jaccard", 3)` to `r v(2, "top_jaccard", 3)`.
 
 Each method draws different random candidates, so a single search seed per
 data set gives a noisy count. As a check added after seeing the table above,
@@ -754,12 +1188,15 @@ knitr::kable(
 ```
 
 Across the five search seeds the baseline found the best reachable AIC on
-`r min(seed_check[, 1])` to `r max(seed_check[, 1])` data sets and
-`gamma = 1` on `r min(seed_check[, 2])` to `r max(seed_check[, 2])`, so the
-two cannot be told apart: with `gamma = 1` the weights are nearly uniform.
-`gamma = 3` found it on `r min(seed_check[, 3])` to `r max(seed_check[, 3])`
-and `gamma = 10` on `r min(seed_check[, 4])` to `r max(seed_check[, 4])`, so
-stronger weighting reliably finds a better best model under the same budget.
+`r min(seed_check[, 1])` to `r max(seed_check[, 1])` data sets, `gamma = 0.5`
+on `r min(seed_check[, 2])` to `r max(seed_check[, 2])`, `gamma = 1` on
+`r min(seed_check[, 3])` to `r max(seed_check[, 3])` and `gamma = 2` on
+`r min(seed_check[, 4])` to `r max(seed_check[, 4])`. The single-seed counts
+in the table above therefore move by several data sets with the seed alone.
+The ranges for `gamma` = 1 and 2 lie entirely above the baseline's range,
+while the range for `gamma = 0.5` overlaps it: stronger weighting finds the
+best reachable model more reliably under the same budget, and mild weighting
+is hard to tell apart from uniform sampling with this many replicates.
 
 **Interpretation.** On these data the greedy direction is the right one:
 every strong singleton is a true block member, so concentrating the budget on
@@ -878,15 +1315,22 @@ The package was evaluated using automated tests and a formal package check throu
 devtools::test()
 ```
 
-| Testing Category | Passing Expectations |
-|---|---:|
-| Structural and selection invariants | 107 |
-| Reproducibility | 27 |
-| Edge cases | 91 |
-| Methods and helpers | 56 |
-| **Total** | **281** |
+| Testing Category | Test File | Passing Expectations |
+|---|---|---:|
+| Structural and selection invariants | `test-spider-invariants.R` | 107 |
+| Reproducibility | `test-spider-reproducibility.R` | 27 |
+| Edge cases | `test-spider-edge-cases.R` | 91 |
+| Methods and helpers | `test-methods.R` | 56 |
+| Simulated data generator | `test-simulate.R` | 59 |
+| Rashomon set and Jaccard distance | `test-rashomon.R` | 53 |
+| Rank-weighted variant | `test-variant.R` | 159 |
+| Saved baseline snapshot | `test-baseline-snapshot.R` | 1 |
+| **Total** | | **553** |
 
-All 281 expectations passed with zero failures, warnings, or skipped tests.
+The complete test suite passed with zero failures, warnings, or skipped
+tests. The variant tests include a check that the default `gamma = 0`
+reproduces baseline output exactly, against a snapshot recorded before the
+variant was added.
 
 ### Formal Package Check
 
@@ -894,7 +1338,8 @@ All 281 expectations passed with zero failures, warnings, or skipped tests.
 devtools::check()
 ```
 
-The package check conducted on December 2, 2026, produced the following results:
+The final package check, run on December 4, 2026, produced the following
+results:
 
 | Category | Result |
 |---|---:|
@@ -906,5 +1351,68 @@ Package installation, dependency declarations, S3 method consistency, documentat
 
 The package was subsequently installed locally using `devtools::install()` and successfully loaded in a fresh R session. The installed package reported version 0.0.1 and the expected exported functions.
 
-These results represent validation of the baseline package and its associated methods before the remaining empirical analyses and variant development.
+These results cover the complete package, including the simulation
+generator, the Rashomon helpers, the rank-weighted variant, and the rebuild
+of this vignette.
+
+
+## General Limitations
+
+SPIDER is a model-search heuristic rather than an exhaustive subset-selection procedure. Its results depend on the screening quantile, candidate cap, maximum model dimension, evaluation criterion, and random seed.
+
+Predictors excluded during singleton screening cannot enter subsequent models, potentially excluding variables that are informative only when combined with other predictors.
+
+Dimension-specific retention does not guarantee global model optimality. Similarly, the final Rashomon subsets are defined relative to the best evaluated model rather than the best possible model across the complete model space.
+
+The simulation study and the variant comparison use one data-generating design (20 replicates), so their conclusions may not carry over to other correlation structures, signal strengths, or sample sizes. The College analysis uses one training/test split, so differences in test RMSE between final models are not evidence that one model is better, and its stability check uses only 10 bootstrap resamples.
+
+The Delta AIC tolerance of 4 is a judgment call; a different tolerance changes the size of every Rashomon set. For the College data, `p_max` was raised from 6 to 12 after the first run (on training AIC alone), and many final models still use the full 12 predictors, so larger near-equivalent models were not explored.
+
+The current implementation supports Gaussian linear regression and requires finite numeric input data.
+
+## Division of Labor
+
+Work was organized in three GitHub issues:
+[Phase 1](https://github.com/AU-R-Programming/Final-project-Group-10/issues/1)
+(package foundation and baseline engine),
+[Phase 2](https://github.com/AU-R-Programming/Final-project-Group-10/issues/2)
+(S3 methods, invariant tests, package checks) and
+[Phase 3](https://github.com/AU-R-Programming/Final-project-Group-10/issues/3)
+(simulation study, College analysis, final report). Responsibilities were
+later revised in
+[issue 4](https://github.com/AU-R-Programming/Final-project-Group-10/issues/4).
+The statement below reflects completed contributions rather than the original
+assignments.
+
+* **Christopher Boll:** package initialization, the baseline SPIDER engine,
+  the S3 methods and `extract_models()`, the invariant, edge-case and
+  reproducibility tests, the bug report, and package validation. He also
+  prepared the College data, the test-set evaluation, and an independent
+  simulation study and rank-weighted implementation; when the two lines of
+  work were merged, his College preparation and evaluation code was kept and
+  the other parts were superseded.
+* **Mohtasim Hadi Rafi:** `simulate_spider_data()`, `rashomon_set()` and
+  `jaccard_distance()`; the rank-weighted variant (the `gamma` argument of
+  `spider()`) and the saved baseline snapshot test; the simulation study and
+  the equal-budget variant comparison; the revised College analysis
+  (Rashomon set, model composition and bootstrap stability); merging and
+  finalizing the report and package.
+* **Patricia Quino Gutierrez:** `DESIGN.md`.
+
+
+## Reproducibility and AI Usage
+
+All stochastic analyses use explicitly specified random seeds.
+The simulation, training/test split, and model searches can
+be reproduced using the code provided in this report.
+
+AI assistance, implementation corrections, and independent
+verification are documented in AI_USAGE.md in the project
+repository.
+
+## Session Information
+
+```{r session-information}
+sessionInfo()
+```
 
