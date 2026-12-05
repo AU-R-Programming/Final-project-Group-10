@@ -1213,10 +1213,10 @@ The initial implementation of `plot.spider()` supplied default graphical argumen
 The following commands exposed a limitation in the original implementation:
 
 ```r
-plot(example_print, type = "criterion",
+plot(example_result, type = "criterion",
      main = "Custom SPIDER Title")
 
-plot(example_print, type = "counts",
+plot(example_result, type = "counts",
      col = c("red", "gray"))
 ```
 
