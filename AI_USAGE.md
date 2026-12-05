@@ -3,6 +3,7 @@
 ## 1. AI Systems Used
 
 - ChatGPT (OpenAI)
+- Claude Code
 
 ## 2. Scope of AI Assistance
 
