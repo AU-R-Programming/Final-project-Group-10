@@ -327,17 +327,11 @@ knitr::kable(
 )
 ```
 
-* **Cost.** Raising the cap from m = 20 to m = 60 increased the models
-  evaluated per run from `r s("A", "evaluated", 0)` to
-  `r s("B", "evaluated", 0)`.
-  Configuration C evaluated only `r s("C", "evaluated")` because its screening
-  pool held `r s("C", "screened", 0)` predictors instead of
-  `r s("A", "screened", 0)`. Every run took well under a second.
-* **Best model.** Configuration B reached the lowest AIC found on a data set
-  in `r n_found_lowest[["B"]]` of 20 replicates, A in
-  `r n_found_lowest[["A"]]` and C in `r n_found_lowest[["C"]]`. A's best
-  model was on average `r s("A", "gap")` AIC units behind; C's was
-  `r s("C", "gap")` units behind.
+
+* **Cost.** Raising the cap from m = 20 to m = 60 increased the mean number of evaluated models from `r s("A", "evaluated", 0)` to approximately `r s("B", "evaluated", 0)` per run.
+  Configuration C evaluated only `r s("C", "evaluated")` models because its screening pool contained `r s("C", "screened", 0)` predictors rather than `r s("A", "screened", 0)` predictors. Every run took well under one second.
+* **Best model.** Configuration B reached the lowest AIC found in `r n_found_lowest[["B"]]` of 20 replicates, compared with `r n_found_lowest[["A"]]` for configuration A and `r n_found_lowest[["C"]]` for configuration C.
+  A's best model was on average `r s("A", "gap")` AIC units behind; C's was `r s("C", "gap")` units behind.
 * **Recovery.** With q = 0.5 (A and B) both the screening pool and the best
   model contained all three blocks in every replicate. With q = 0.3 the pool
   lost a whole block in `r n_block_lost[["C"]]` of 20 replicates, and the
@@ -829,7 +823,7 @@ ordering within the set does not carry over to new data.
 
 **What they do not show.** The Rashomon set contains only models that SPIDER
 evaluated; with a cap of 100 candidates per dimension, other near-equivalent
-models certainly exist and were not visited, and many of the final models sit
+models may exist and were not visited, and many of the final models sit
 at the depth limit `p_max = 12`. The test-set comparison uses one split of
 `r nrow(X_test)` colleges, so the small RMSE differences between models are
 not evidence that one model is better. The bootstrap shows that individual
@@ -845,7 +839,7 @@ which institutional characteristics cause higher tuition.
 
 Baseline SPIDER draws the `m` candidates of a dimension uniformly at random
 whenever more than `m` are available. Rank-weighted SPIDER, run with
-`spider(..., gamma = )`, draws them with unequal probabilities instead.
+`spider(..., gamma = 1)`, draws them with unequal probabilities instead.
 
 A candidate's own AIC is unknown until it is fitted, so each candidate is
 scored before fitting by its **best parent**: the lowest AIC among the
@@ -1141,10 +1135,8 @@ v_pct <- function(gamma, metric) {
   reference fitted `r round(mean(reference_fits))` models on average and
   found the best reachable AIC on
   `r sum(abs(reference_aic - reachable) < 1e-8)` of 20 data sets.
-* **Best model.** The baseline reached the best reachable AIC on
-  `r found_count[["0"]]` of 20 data sets, against `r found_count[["0.5"]]`,
-  `r found_count[["1"]]` and `r found_count[["2"]]` for `gamma` = 0.5, 1 and
-  2.
+* **Best model.** The baseline reached the best reachable AIC in `r sum(variant_results$found[variant_results$gamma == 0])` of `r length(sim_seeds)` data sets.
+  The weighted methods reached it in `r sum(variant_results$found[variant_results$gamma == 0.5])`, `r sum(variant_results$found[variant_results$gamma == 1])`, and `r sum(variant_results$found[variant_results$gamma == 2])` data sets for gamma values of 0.5, 1, and 2, respectively.
 * **Rashomon sets.** Rank weighting gave larger Rashomon sets
   (`r v(0, "rs_size")` models on average for the baseline,
   `r v(2, "rs_size")` for `gamma = 2`), and every Rashomon model of every
@@ -1221,10 +1213,10 @@ The initial implementation of `plot.spider()` supplied default graphical argumen
 The following commands exposed a limitation in the original implementation:
 
 ```r
-plot(result_print, type = "criterion",
+plot(example_print, type = "criterion",
      main = "Custom SPIDER Title")
 
-plot(result_print, type = "counts",
+plot(example_print, type = "counts",
      col = c("red", "gray"))
 ```
 
@@ -1303,7 +1295,7 @@ identical(unname(custom_counts), expected_counts)
 
 Following the correction, both plots were successfully generated with customized graphical settings, and both numerical comparisons returned TRUE.
 
-Permanent automated regression tests were added to `tests/testthat/test-methods.R` to prevent recurrence of the graphical argument conflict. The complete testing suite subsequently passed all 281 expectations with zero failures, warnings, or skipped tests.
+Permanent automated regression tests were added to `tests/testthat/test-methods.R` to prevent recurrence of the graphical argument conflict. The complete testing suite subsequently passed all 553 expectations with zero failures, warnings, or skipped tests.
 
 ## Package Validation
 
@@ -1396,8 +1388,8 @@ assignments.
   `spider()`) and the saved baseline snapshot test; the simulation study and
   the equal-budget variant comparison; the revised College analysis
   (Rashomon set, model composition and bootstrap stability); merging and
-  finalizing the report and package.
-* **Patricia Quino Gutierrez:** `DESIGN.md`.
+  finalizing the report and package.`DESIGN.md`.
+* **Patricia Quino Gutierrez:**
 
 
 ## Reproducibility and AI Usage
